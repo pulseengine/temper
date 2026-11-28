@@ -30,13 +30,32 @@ const ID = 'ci.concurrency';
 const REF_SCOPED = /github\.(ref|head_ref|ref_name)\b|pull_request\.number|event\.number|github\.event\.pull_request/;
 const RELEASE_NAME = /release/i;
 
+// `github.ref` itself (not github.ref_name or github.ref.x).
+const GITHUB_REF = /github\.ref(?![\w.])/;
+
 /**
- * Evaluate a cancel-in-progress expression for one triggering event. Handles
- * true/false and `github.event_name == / != '<event>'` joined by &&, || and !
- * with parentheses (case-insensitive, as GitHub compares strings). Returns
- * null for anything else: temper cannot tell, so it may cancel.
+ * What temper knows about github.ref for a run: an exact ref (push to the
+ * default branch), or a kind: 'merge_group' (refs/heads/gh-readonly-queue/…,
+ * one per queue entry), 'pr' (refs/pull/…), 'tag' (refs/tags/…), 'unknown'.
  */
-export function evalCancel(src, event) {
+function refEquals(ref, lit) {
+  if (ref.exact !== undefined) return lit === ref.exact.toLowerCase();
+  const prefix = { merge_group: 'refs/heads/gh-readonly-queue/', pr: 'refs/pull/', tag: 'refs/tags/' }[ref.kind];
+  if (!prefix || lit.startsWith(prefix) || !lit.startsWith('refs/')) return undefined;
+  return false; // another ref namespace (or a branch outside the queue's): never equal
+}
+
+/**
+ * Evaluate a cancel-in-progress expression for one run. Handles true/false,
+ * `github.event_name == / != '<event>'` and `github.ref == / != '<ref>'`
+ * joined by &&, || and ! with parentheses (case-insensitive, as GitHub
+ * compares strings). Returns null for anything else, or a ref temper cannot
+ * know: it may cancel.
+ * @param {string} src
+ * @param {string} event
+ * @param {{exact?: string, kind?: string}} [ref]
+ */
+export function evalCancel(src, event, ref = { kind: 'unknown' }) {
   const m = /^\s*\$\{\{([\s\S]*)\}\}\s*$/.exec(src);
   if (!m) return src.trim() === 'true' ? true : src.trim() === 'false' ? false : null;
   const toks = m[1].match(/\s*(\|\||&&|==|!=|!|\(|\)|'[^']*'|[A-Za-z_][A-Za-z0-9_.]*|\S)/g)?.map((t) => t.trim()) ?? [];
@@ -45,7 +64,8 @@ export function evalCancel(src, event) {
   const fail = () => { throw new Error('unsupported'); };
   const operand = () => {
     const t = toks[i++];
-    if (t === 'github.event_name') return { ev: true };
+    if (t === 'github.event_name') return { ctx: 'event' };
+    if (t === 'github.ref') return { ctx: 'ref' };
     if (t && t.startsWith("'")) return { str: t.slice(1, -1).toLowerCase() };
     return fail();
   };
@@ -57,8 +77,11 @@ export function evalCancel(src, event) {
     const op = toks[i++];
     if (op !== '==' && op !== '!=') fail();
     const b = operand();
-    if (!!a.ev === !!b.ev) fail();
-    const eq = (a.ev ? b.str : a.str) === event.toLowerCase();
+    const ctx = a.ctx || b.ctx;
+    const lit = a.ctx ? b.str : a.str;
+    if (!ctx || (a.ctx && b.ctx) || lit === undefined) fail();
+    const eq = ctx === 'event' ? lit === event.toLowerCase() : refEquals(ref, lit);
+    if (eq === undefined) fail();
     return op === '==' ? eq : !eq;
   };
   const unary = () => (peek() === '!' ? (i++, !unary()) : primary());
@@ -76,12 +99,12 @@ export function evalCancel(src, event) {
  * Whether a concurrency block cancels an in-progress run of `event`:
  * true, false, or null (an expression temper cannot evaluate: may cancel).
  */
-export function cancelsOn(conc, event) {
+export function cancelsOn(conc, event, ref) {
   if (!conc || typeof conc !== 'object') return false; // none, or a group alone
   const c = conc['cancel-in-progress'];
   if (c === undefined || c === null || c === false) return false;
   if (c === true) return true;
-  return typeof c === 'string' ? evalCancel(c, event) : null;
+  return typeof c === 'string' ? evalCancel(c, event, ref) : null;
 }
 
 function groupOf(conc) {
@@ -112,8 +135,21 @@ function blocks(doc) {
   return jobs.map((j) => j?.concurrency);
 }
 
-/** May any block cancel a run of any of these events? (true or unknown) */
-const mayCancel = (bs, events) => events.some((e) => bs.some((b) => cancelsOn(b, e) !== false));
+/**
+ * May a block cancel this run? A ref-based expression that is true where
+ * every run has its own ref (a merge queue entry, a tag) cancels nothing when
+ * the group includes github.ref: no two runs share the group (relay's form).
+ */
+function mayCancelRun(b, { event, ref }) {
+  const v = cancelsOn(b, event, ref);
+  if (v === false) return false;
+  const c = b && typeof b === 'object' ? b['cancel-in-progress'] : undefined;
+  const uniqueRef = ref.kind === 'merge_group' || ref.kind === 'tag';
+  if (v === true && uniqueRef && typeof c === 'string' && GITHUB_REF.test(c) && GITHUB_REF.test(groupOf(b))) return false;
+  return true;
+}
+
+const mayCancel = (bs, runs) => runs.some((r) => bs.some((b) => mayCancelRun(b, r)));
 
 /**
  * The findings for one parsed workflow, as codes (possibly several).
@@ -123,25 +159,27 @@ export function workflowFindings({ path, doc }, defaultBranch = 'main') {
   const on = triggers(doc);
   const bs = blocks(doc);
   const out = [];
-  const releaseEvents = [
-    ...(pushesTags(on.push) ? ['push'] : []),
-    ...(on.release !== undefined ? ['release'] : []),
-    ...(on.workflow_dispatch !== undefined && (RELEASE_NAME.test(path) || RELEASE_NAME.test(String(doc.name ?? ''))) ? ['workflow_dispatch'] : [])
+  const releaseRuns = [
+    ...(pushesTags(on.push) ? [{ event: 'push', ref: { kind: 'tag' } }] : []),
+    ...(on.release !== undefined ? [{ event: 'release', ref: { kind: 'tag' } }] : []),
+    ...(on.workflow_dispatch !== undefined && (RELEASE_NAME.test(path) || RELEASE_NAME.test(String(doc.name ?? '')))
+      ? [{ event: 'workflow_dispatch', ref: { kind: 'unknown' } }] : [])
   ];
-  if (mayCancel(bs, releaseEvents)) out.push('release_cancellable');
-  const mainEvents = [
-    ...(pushesMain(on.push, defaultBranch) ? ['push'] : []),
-    ...(on.merge_group !== undefined ? ['merge_group'] : [])
+  if (mayCancel(bs, releaseRuns)) out.push('release_cancellable');
+  const mainRuns = [
+    ...(pushesMain(on.push, defaultBranch) ? [{ event: 'push', ref: { exact: `refs/heads/${defaultBranch}` } }] : []),
+    ...(on.merge_group !== undefined ? [{ event: 'merge_group', ref: { kind: 'merge_group' } }] : [])
   ];
-  if (mayCancel(bs, mainEvents)) out.push('main_cancellable');
+  if (mayCancel(bs, mainRuns)) out.push('main_cancellable');
   const prEvents = ['pull_request', 'pull_request_target'].filter((e) => on[e] !== undefined);
   if (prEvents.length) {
     // An expression temper cannot evaluate counts as cancelling here.
-    const cancels = (b) => prEvents.every((e) => cancelsOn(b, e) !== false) && REF_SCOPED.test(groupOf(b));
+    const cancels = (b) => prEvents.every((e) => cancelsOn(b, e, { kind: 'pr' }) !== false) && REF_SCOPED.test(groupOf(b));
     if (!bs.length || !bs.every(cancels)) out.push('pr_not_cancelled');
   }
   return out;
 }
+
 const RANK = ['release_cancellable', 'main_cancellable', 'pr_not_cancelled', 'error_parse'];
 
 function errorCode(status) {
@@ -171,8 +209,15 @@ export function ciConcurrency(snap) {
     if (!up || (up.status !== 200 && up.status !== 404)) {
       return { check: check('not_applicable'), findings: [], parsed: 0, total: 0, unread: [] };
     }
+    // Workflows that cannot run are not checked: Actions off for the fork,
+    // or disabled. Unread (null) keeps the name match alone.
+    const acts = snap.forkActions;
+    if (acts?.enabled === false) {
+      return { check: check('not_applicable'), findings: [], parsed: 0, total: 0, unread: [] };
+    }
+    const disabled = new Set(acts?.disabled || []);
     const upstream = new Set(up.names);
-    const own = (p) => !upstream.has(p.split('/').pop());
+    const own = (p) => !upstream.has(p.split('/').pop()) && !disabled.has(p);
     texts = texts.filter((f) => own(f.path));
     unreadList = unreadList.filter((u) => own(u.path));
   }

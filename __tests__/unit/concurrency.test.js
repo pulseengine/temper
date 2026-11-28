@@ -96,8 +96,28 @@ describe('ci.concurrency', () => {
       expect(code(snap([wf('witness.yml', `on: [pull_request, workflow_dispatch]\n${WOHL}${JOBS}`)]))).toBe('ok');
     });
     it('an expression temper cannot evaluate on a main workflow is flagged, not passed', () => {
-      const text = `on: [pull_request, push]\nconcurrency: {group: "ci-\${{ github.ref }}", cancel-in-progress: "\${{ github.ref != 'refs/heads/main' }}"}\n${JOBS}`;
+      const text = `on: [pull_request, push]\nconcurrency: {group: "ci-\${{ github.ref }}", cancel-in-progress: "\${{ github.ref_name != 'main' }}"}\n${JOBS}`;
       expect(code(snap([wf('ci.yml', text)]))).toBe('main_cancellable');
+    });
+    // relay's ci.yml and nine more (2026-11-28).
+    const RELAY = (group) => `on: [pull_request, push, merge_group]\nconcurrency:\n  group: ${group}\n  cancel-in-progress: \${{ github.ref != 'refs/heads/main' }}\n${JOBS}`;
+    it('relay: github.ref != the default branch, grouped by github.ref, is ok', () => {
+      expect(code(snap([wf('ci.yml', RELAY('${{ github.workflow }}-${{ github.ref }}'))]))).toBe('ok');
+    });
+    it('negative control: relay\'s expression with a group lacking github.ref stays flagged', () => {
+      expect(code(snap([wf('ci.yml', RELAY('${{ github.workflow }}'))]))).toBe('main_cancellable');
+      expect(code(snap([wf('ci.yml', RELAY('${{ github.workflow }}-${{ github.ref_name }}'))]))).toBe('main_cancellable');
+    });
+    it('relay\'s form against another branch name is true on push to main: flagged', () => {
+      expect(code(snap([wf('ci.yml', RELAY('ci-${{ github.ref }}').replace("'refs/heads/main'", "'refs/heads/develop'"))]))).toBe('main_cancellable');
+    });
+    it('the == form: true only on push to the default branch, flagged', () => {
+      expect(code(snap([wf('ci.yml', RELAY('ci-${{ github.ref }}').replace('!=', '=='))]))).toBe('main_cancellable');
+    });
+    it('a tag release grouped by github.ref with relay\'s form cancels nothing', () => {
+      const text = `on:\n  push:\n    tags: ['v*']\nconcurrency:\n  group: rel-\${{ github.ref }}\n  cancel-in-progress: \${{ github.ref != 'refs/heads/main' }}\n${JOBS}`;
+      expect(code(snap([wf('release.yml', text)]))).toBe('ok');
+      expect(code(snap([wf('release.yml', text.replace('rel-${{ github.ref }}', 'rel'))]))).toBe('release_cancellable');
     });
     it('negative control: push to another branch only is ok', () => {
       const text = `on:\n  push:\n    branches: [gh-pages]\nconcurrency: {group: pages, cancel-in-progress: true}\n${JOBS}`;
@@ -184,6 +204,22 @@ describe('ci.concurrency', () => {
       ...snap(files), repo: { status: 200, body: { default_branch: 'main', fork: true } }, upstreamWorkflows
     });
 
+    it('Actions off for the fork: not_applicable even for its own workflows', () => {
+      const s = { ...forkSnap([ownRelease], { status: 200, names: [] }), forkActions: { enabled: false, disabled: [] } };
+      expect(code(s)).toBe('not_applicable');
+    });
+    it('a disabled fork workflow is not checked', () => {
+      const s = { ...forkSnap([ownRelease], { status: 200, names: [] }), forkActions: { enabled: true, disabled: ['.github/workflows/release.yml'] } };
+      expect(code(s)).toBe('not_applicable');
+    });
+    it('negative control: Actions on and the workflow active, the own workflow is checked', () => {
+      const s = { ...forkSnap([ownRelease], { status: 200, names: [] }), forkActions: { enabled: true, disabled: ['.github/workflows/other.yml'] } };
+      expect(code(s)).toBe('release_cancellable');
+    });
+    it('Actions state unread (null): the name match alone decides', () => {
+      const s = { ...forkSnap([ownRelease], { status: 200, names: [] }), forkActions: { enabled: null, disabled: [] } };
+      expect(code(s)).toBe('release_cancellable');
+    });
     it('upstream workflows in a fork are not_applicable', () => {
       expect(code(forkSnap([upstreamBad], { status: 200, names: ['tests.yml'] }))).toBe('not_applicable');
     });

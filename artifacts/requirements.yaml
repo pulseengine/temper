@@ -1,4 +1,7 @@
-# temper requirements — derived from the STPA-Sec constraints in stpa-sec.yaml.
+      &&, || and ! are evaluated per trigger, as is github.ref ==/!= a
+      ref; true where every run has its own ref (merge queue entry, tag)
+      is safe when the group includes github.ref; any other expression may
+      cancel),# temper requirements — derived from the STPA-Sec constraints in stpa-sec.yaml.
 #
 # release: v1.1.0 is the first rivet-tracked release: close the red main, make
 # temper's own gate real, and record the controls already landed under
@@ -867,7 +870,8 @@ artifacts:
       parse), first match wins; not_applicable without workflows;
       error_api / error_permission when the directory or a file cannot be
       read. A fork is not_applicable except for workflows upstream does not
-      have (by name, one listing of the parent per fork).
+      have (by name, one listing of the parent per fork), and only while
+      Actions is on and the workflow is not disabled.
       Paths and "N of M workflows parsed" go to temper's log only.
       Id and codes agreed with warte, accepted from warte v1.6.60; emitted
       only with report.ci_concurrency.
