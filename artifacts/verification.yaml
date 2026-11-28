@@ -536,7 +536,15 @@ artifacts:
       with a non-literal expression, release-named dispatch, rank) and
       error_parse (unparsable, no jobs, rank below findings, denominator)
       has a passing negative control; an unread file or directory is never
-      ok. Nine rule mutations each fail at least one case.
+      ok. wohl's != workflow_dispatch form is main_cancellable on push and
+      merge_group and ok on a PR + dispatch workflow; an unevaluable
+      expression on a main workflow is flagged; a fork checks only the
+      workflows upstream lacks and is not_applicable when upstream's list
+      cannot be read. relay's github.ref != the default branch is ok only
+      with a group on github.ref (negative controls without it, and against
+      another branch); a fork with Actions off or a disabled workflow is not
+      checked. Rule and evaluator mutations (&&, !=, !, trailing
+      tokens, unknown-as-safe, merge_group, forks) each fail at least one case.
       __tests__/unit/report.test.js: the sweep adds the check only with
       concurrency on, and every code validates against the warte report rules.
     fields:

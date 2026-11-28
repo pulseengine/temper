@@ -145,6 +145,34 @@ export async function fetchSnapshot(octokit, owner, name) {
       }
     }
   }
+  // A fork's upstream workflow names (one listing of the parent's default
+  // branch), so ci.concurrency checks only the workflows the fork added.
+  let upstreamWorkflows = null;
+  const parent = repo.body?.fork === true ? repo.body?.parent : null;
+  if (parent?.owner?.login && parent?.name) {
+    const up = await getWithStatus(octokit, 'GET /repos/{owner}/{repo}/contents/{path}', {
+      owner: parent.owner.login, repo: parent.name, path: '.github/workflows', ref: parent.default_branch || undefined
+    });
+    upstreamWorkflows = {
+      status: up.status,
+      names: up.status === 200 && Array.isArray(up.body) ? up.body.map((f) => f.name) : []
+    };
+  }
+  // A fork's own workflows that cannot run: Actions off for the repo, or a
+  // workflow disabled manually or for inactivity. null when unread.
+  let forkActions = null;
+  if (repo.body?.fork === true) {
+    const perm = await getWithStatus(octokit, 'GET /repos/{owner}/{repo}/actions/permissions', { owner, repo: name });
+    const enabled = perm.status === 200 ? perm.body?.enabled !== false : null;
+    let disabled = [];
+    if (enabled) {
+      const wfs = await getWithStatus(octokit, 'GET /repos/{owner}/{repo}/actions/workflows', { owner, repo: name, per_page: 100 });
+      disabled = wfs.status === 200 && Array.isArray(wfs.body?.workflows)
+        ? wfs.body.workflows.filter((w) => w.state === 'disabled_manually' || w.state === 'disabled_inactivity').map((w) => w.path)
+        : [];
+    }
+    forkActions = { enabled, disabled };
+  }
   // Remote reusable workflows the default branch calls: read only those in
   // this org pinned to a full commit sha, at that sha (temper#103). The rest
   // keep their reason and surface as required_unmatched.
@@ -183,6 +211,8 @@ export async function fetchSnapshot(octokit, owner, name) {
     workflows,
     workflowTexts,
     workflowUnread,
+    upstreamWorkflows,
+    forkActions,
     remoteWorkflows,
     // The contract's text (null when absent): which outputs it probes or exempts.
     requiredContextsFile,
