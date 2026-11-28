@@ -145,6 +145,19 @@ export async function fetchSnapshot(octokit, owner, name) {
       }
     }
   }
+  // A fork's upstream workflow names (one listing of the parent's default
+  // branch), so ci.concurrency checks only the workflows the fork added.
+  let upstreamWorkflows = null;
+  const parent = repo.body?.fork === true ? repo.body?.parent : null;
+  if (parent?.owner?.login && parent?.name) {
+    const up = await getWithStatus(octokit, 'GET /repos/{owner}/{repo}/contents/{path}', {
+      owner: parent.owner.login, repo: parent.name, path: '.github/workflows', ref: parent.default_branch || undefined
+    });
+    upstreamWorkflows = {
+      status: up.status,
+      names: up.status === 200 && Array.isArray(up.body) ? up.body.map((f) => f.name) : []
+    };
+  }
   // Remote reusable workflows the default branch calls: read only those in
   // this org pinned to a full commit sha, at that sha (temper#103). The rest
   // keep their reason and surface as required_unmatched.
@@ -183,6 +196,7 @@ export async function fetchSnapshot(octokit, owner, name) {
     workflows,
     workflowTexts,
     workflowUnread,
+    upstreamWorkflows,
     remoteWorkflows,
     // The contract's text (null when absent): which outputs it probes or exempts.
     requiredContextsFile,

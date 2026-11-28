@@ -1,4 +1,4 @@
-import { ciConcurrency, cancelMode, workflowFindings } from '../../src/concurrency.js';
+import { ciConcurrency, cancelsOn, evalCancel, workflowFindings } from '../../src/concurrency.js';
 import yaml from 'js-yaml';
 
 const KAPSEL = "concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n";
@@ -15,17 +15,34 @@ function snap(files, { status = 200, unread = [], branch = 'main' } = {}) {
 }
 const code = (s) => ciConcurrency(s).check.code;
 
-describe('cancelMode', () => {
+describe('cancelsOn / evalCancel', () => {
   it.each([
-    [undefined, 'none'],
-    ['ci-${{ github.ref }}', 'never'],
-    [{ group: 'g' }, 'never'],
-    [{ group: 'g', 'cancel-in-progress': false }, 'never'],
-    [{ group: 'g', 'cancel-in-progress': true }, 'always'],
-    [{ group: 'g', 'cancel-in-progress': "${{ github.event_name == 'pull_request' }}" }, 'pr_only'],
-    [{ group: 'g', 'cancel-in-progress': "${{ github.event_name != 'push' }}" }, 'pr_only'],
-    [{ group: 'g', 'cancel-in-progress': '${{ inputs.cancel }}' }, 'maybe']
-  ])('%j -> %s', (c, m) => expect(cancelMode(c)).toBe(m));
+    [undefined, 'push', false],
+    ['ci-${{ github.ref }}', 'push', false],
+    [{ group: 'g' }, 'push', false],
+    [{ group: 'g', 'cancel-in-progress': false }, 'push', false],
+    [{ group: 'g', 'cancel-in-progress': true }, 'push', true],
+    [{ group: 'g', 'cancel-in-progress': "${{ github.event_name == 'pull_request' }}" }, 'pull_request', true],
+    [{ group: 'g', 'cancel-in-progress': "${{ github.event_name == 'pull_request' }}" }, 'push', false],
+    [{ group: 'g', 'cancel-in-progress': "${{ github.event_name != 'push' }}" }, 'merge_group', true],
+    [{ group: 'g', 'cancel-in-progress': '${{ inputs.cancel }}' }, 'push', null]
+  ])('%j on %s -> %s', (c, e, v) => expect(cancelsOn(c, e)).toBe(v));
+
+  it.each([
+    ["${{ github.event_name != 'workflow_dispatch' }}", 'push', true],
+    ["${{ github.event_name != 'workflow_dispatch' }}", 'workflow_dispatch', false],
+    ["${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}", 'merge_group', true],
+    ["${{ github.event_name == 'pull_request' && github.event_name != 'push' }}", 'push', false],
+    ["${{ github.event_name != 'push' && github.event_name != 'merge_group' }}", 'merge_group', false],
+    ["${{ !(github.event_name == 'push') }}", 'push', false],
+    ["${{ github.event_name == 'push' extra }}", 'push', null],
+    ["${{ 'PULL_REQUEST' == github.event_name }}", 'pull_request', true],
+    ['${{ true }}', 'push', true],
+    ["${{ github.event_name == 'pull_request' && github.ref != 'refs/heads/main' }}", 'push', null],
+    ["${{ github.event_name == }}", 'push', null],
+    ['${{ github.event_name }}', 'push', null],
+    ['yes', 'push', null]
+  ])('%s on %s -> %s', (src, e, v) => expect(evalCancel(src, e)).toBe(v));
 });
 
 describe('ci.concurrency', () => {
@@ -67,6 +84,19 @@ describe('ci.concurrency', () => {
     });
     it('on a job of a push workflow', () => {
       const text = "on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: x\n    concurrency: {group: g, cancel-in-progress: true}\n    steps: [{run: 'true'}]\n";
+      expect(code(snap([wf('ci.yml', text)]))).toBe('main_cancellable');
+    });
+    // wohl's scry, witness and verification-gate workflows (2026-11-28).
+    const WOHL = "concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}\n";
+    it('wohl: != workflow_dispatch is true on push to main and merge_group', () => {
+      expect(code(snap([wf('verification-gate.yml', `on: [pull_request, push, merge_group, workflow_dispatch]\n${WOHL}${JOBS}`)]))).toBe('main_cancellable');
+      expect(code(snap([wf('scry.yml', `on: [pull_request, merge_group]\n${WOHL}${JOBS}`)]))).toBe('main_cancellable');
+    });
+    it('negative control: wohl\'s expression on a PR + dispatch workflow is ok', () => {
+      expect(code(snap([wf('witness.yml', `on: [pull_request, workflow_dispatch]\n${WOHL}${JOBS}`)]))).toBe('ok');
+    });
+    it('an expression temper cannot evaluate on a main workflow is flagged, not passed', () => {
+      const text = `on: [pull_request, push]\nconcurrency: {group: "ci-\${{ github.ref }}", cancel-in-progress: "\${{ github.ref != 'refs/heads/main' }}"}\n${JOBS}`;
       expect(code(snap([wf('ci.yml', text)]))).toBe('main_cancellable');
     });
     it('negative control: push to another branch only is ok', () => {
@@ -144,6 +174,35 @@ describe('ci.concurrency', () => {
     });
     it('a snapshot without workflow texts (older cache) yields no check', () => {
       expect(ciConcurrency({ workflows: { status: 200 } })).toBeNull();
+    });
+  });
+
+  describe('forks', () => {
+    const upstreamBad = wf('tests.yml', `on: [pull_request, push]\nconcurrency: {group: g, cancel-in-progress: true}\n${JOBS}`);
+    const ownRelease = wf('release.yml', `on:\n  push:\n    tags: ['v*']\nconcurrency: {group: r, cancel-in-progress: true}\n${JOBS}`);
+    const forkSnap = (files, upstreamWorkflows) => ({
+      ...snap(files), repo: { status: 200, body: { default_branch: 'main', fork: true } }, upstreamWorkflows
+    });
+
+    it('upstream workflows in a fork are not_applicable', () => {
+      expect(code(forkSnap([upstreamBad], { status: 200, names: ['tests.yml'] }))).toBe('not_applicable');
+    });
+    it('a workflow the fork added is still checked', () => {
+      const r = ciConcurrency(forkSnap([upstreamBad, ownRelease], { status: 200, names: ['tests.yml'] }));
+      expect(r.check.code).toBe('release_cancellable');
+      expect(r.findings).toEqual([{ path: '.github/workflows/release.yml', code: 'release_cancellable' }]);
+      expect(r.total).toBe(1);
+    });
+    it('upstream without workflows (404): every fork workflow is its own', () => {
+      expect(code(forkSnap([upstreamBad], { status: 404, names: [] }))).toBe('main_cancellable');
+    });
+    it('an unreadable upstream list: the fork is not_applicable, never a guess', () => {
+      expect(code(forkSnap([ownRelease], { status: 500, names: [] }))).toBe('not_applicable');
+      expect(code(forkSnap([ownRelease], null))).toBe('not_applicable');
+    });
+    it('negative control: the same files on a non-fork are all checked', () => {
+      expect(code({ ...snap([upstreamBad, ownRelease]), upstreamWorkflows: { status: 200, names: ['tests.yml'] } })).toBe('release_cancellable');
+      expect(code(snap([upstreamBad]))).toBe('main_cancellable');
     });
   });
 
