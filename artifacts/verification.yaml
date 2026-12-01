@@ -554,3 +554,24 @@ artifacts:
     links:
       - type: verifies
         target: REQ-056
+  - id: VER-050
+    type: verification
+    title: labels.synced emits each code with a negative control, and the reconcile creates only managed labels
+    status: implemented
+    description: >
+      __tests__/unit/labels-synced.test.js: ok, missing (names for the log),
+      case-insensitive match (negative control), not_applicable, ok without
+      labels named, unknown on a parse error, error_* on an unread file or
+      label list; the reconcile creates only managed labels, writes nothing
+      when none is missing (negative control) and isolates a failing repo.
+      __tests__/unit/report.test.js: every emitted code validates against the
+      warte rules; the sweep adds the check only with labels on and collects
+      fixes either way. Mutations (case-sensitive match, creating unmanaged
+      labels, unread labels as ok) each fail a case.
+    fields:
+      method: automated-test
+      test-name: "labels.synced"
+      test-location: __tests__/unit/labels-synced.test.js
+    links:
+      - type: verifies
+        target: REQ-057

@@ -201,10 +201,32 @@ export async function fetchSnapshot(octokit, owner, name) {
     status: rc.status === 200 && typeof rc.body?.content !== 'string' ? 404 : rc.status,
     text: rc.status === 200 && typeof rc.body?.content === 'string' ? Buffer.from(rc.body.content, 'base64').toString('utf8') : null
   };
+  // .github/dependabot.yml (or .yaml) and the repo's label names, for
+  // labels.synced. status 404 = no dependabot file.
+  let dependabotFile = { status: 404, text: null };
+  for (const p of ['.github/dependabot.yml', '.github/dependabot.yaml']) {
+    const d = await getWithStatus(octokit, 'GET /repos/{owner}/{repo}/contents/{path}', { owner, repo: name, path: p, ref: branch });
+    if (d.status === 404) continue;
+    dependabotFile = d.status === 200 && typeof d.body?.content === 'string'
+      ? { status: 200, text: Buffer.from(d.body.content, 'base64').toString('utf8') }
+      : { status: d.status === 200 ? 404 : d.status, text: null };
+    break;
+  }
+  let repoLabels = null;
+  if (dependabotFile.status === 200) {
+    try {
+      const all = await octokit.paginate('GET /repos/{owner}/{repo}/labels', { owner, repo: name, per_page: 100 });
+      repoLabels = { status: 200, names: all.map((l) => l.name) };
+    } catch (err) {
+      repoLabels = { status: err.status || 0, names: [] };
+    }
+  }
   return {
     name,
     owner,
     repo,
+    dependabotFile,
+    repoLabels,
     protection,
     branchRules,
     rulesets: { status: list.status, body: list.status === 200 ? undefined : list.body, items },

@@ -881,3 +881,24 @@ artifacts:
     links:
       - type: derives-from
         target: SC-002
+  - id: REQ-057
+    type: requirement
+    title: temper SHALL report whether every label named in a repo's dependabot.yml exists, and SHALL create the missing ones it manages
+    status: implemented
+    description: >
+      Owner, 2026-12-01 (relayed by pulseengine.eu): Dependabot complains when
+      a label named in dependabot.yml does not exist; scry and sieve lacked
+      "dependencies". Check labels.synced, severity low: ok, missing,
+      not_applicable without a dependabot.yml, unknown when it does not
+      parse, error_api / error_permission when the file or the labels cannot
+      be read (warte accepts the id and codes since before 1.6.53). After each
+      sweep, with report.reconcile_labels, temper creates the missing labels
+      in its own managed set (issue_labels and the dependabot labels the org
+      sync creates); any other missing label is reported, never invented.
+    fields:
+      priority: should
+      category: functional
+      effect: behaviour
+    links:
+      - type: derives-from
+        target: SC-007
