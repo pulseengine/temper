@@ -298,6 +298,11 @@ report:
   # turn this on only once the hub runs 1.6.60. Workflow paths and the parse
   # count go to temper's log, never into the report.
   ci_concurrency: false
+  # actions.pinned: every `uses:` in workflows and composite actions is pinned
+  # to a full SHA, with an exact `# vX.Y.Z` comment (owner, 2026-12-01; a coarse
+  # `# v2` comment is a report-only nudge). warte accepts it from v1.6.64; turn
+  # this on only once the hub runs 1.6.64.
+  actions_pinned: false
 
 # Shared README blocks (docs/readme-blocks.md). Off until smithy flips it in a
 # separate PR. With enabled: true, every report sweep runs the readme-blocks

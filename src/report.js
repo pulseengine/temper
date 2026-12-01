@@ -30,7 +30,9 @@ export const CHECK_IDS = [
   // warte >= 1.6.56; emitted only with report.required_contexts_mirror.
   'protection.required_contexts_mirror',
   // warte >= 1.6.60; emitted only with report.ci_concurrency (src/concurrency.js).
-  'ci.concurrency'
+  'ci.concurrency',
+  // warte >= 1.6.64; emitted only with report.actions_pinned (src/actions-pinned.js).
+  'actions.pinned'
 ];
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
 export const CODES = [

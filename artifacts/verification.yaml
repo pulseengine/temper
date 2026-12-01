@@ -554,3 +554,26 @@ artifacts:
     links:
       - type: verifies
         target: REQ-056
+  - id: VER-051
+    type: verification
+    title: actions.pinned classifies uses lines and emits each code with a negative control
+    status: implemented
+    description: >
+      __tests__/unit/actions-pinned.test.js: classifyUses on exact, absent and
+      branch comments, coarse comments, tags, branches, short SHAs, local and
+      docker actions, commented-out and run lines; the check's missing (in a
+      workflow and in a composite action), weaker_than_standard with exact
+      and branch negative controls, not_applicable (none, fork), error_* on
+      unread directories and files, a finding outranking an unread file; the
+      dependabot.yml header parses away as a comment.
+      __tests__/unit/report.test.js: the sweep adds the check only with pinned
+      on; every code validates against the warte rules. Seven mutations
+      (short SHA, patch as coarse, local actions, forks, unread as ok,
+      composite actions ignored, rank) each fail a case.
+    fields:
+      method: automated-test
+      test-name: "actions.pinned"
+      test-location: __tests__/unit/actions-pinned.test.js
+    links:
+      - type: verifies
+        target: REQ-058

@@ -164,6 +164,9 @@ export function validateConfig(config) {
       if (rp.ci_concurrency !== undefined && typeof rp.ci_concurrency !== 'boolean') {
         errors.push('report.ci_concurrency must be a boolean');
       }
+      if (rp.actions_pinned !== undefined && typeof rp.actions_pinned !== 'boolean') {
+        errors.push('report.actions_pinned must be a boolean');
+      }
       if (rp.path !== undefined && (typeof rp.path !== 'string' || !rp.path.startsWith('/'))) {
         errors.push('report.path must be an absolute path');
       }

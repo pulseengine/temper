@@ -93,6 +93,8 @@ async function getWithStatus(octokit, route, params) {
 
 /** Remote reusable workflows read per repository; more are reported unread. */
 const MAX_REMOTE_WORKFLOWS = 20;
+/** Composite actions read per repository (.github/actions/<dir>). */
+const MAX_COMPOSITE_ACTIONS = 30;
 
 /** Fetch a repo's enforcement snapshot (read-only). */
 export async function fetchSnapshot(octokit, owner, name) {
@@ -142,6 +144,28 @@ export async function fetchSnapshot(octokit, owner, name) {
         workflowTexts.push({ path: f.path || `.github/workflows/${f.name}`, text: Buffer.from(file.body.content, 'base64').toString('utf8') });
       } else {
         workflowUnread.push({ path: f.path || `.github/workflows/${f.name}`, status: file.status });
+      }
+    }
+  }
+  // Composite actions (.github/actions/<dir>/action.yml), for actions.pinned.
+  // status 404 = no actions directory.
+  const actions = { status: 404, texts: [], unread: [] };
+  const actDir = await getWithStatus(octokit, 'GET /repos/{owner}/{repo}/contents/{path}', {
+    owner, repo: name, path: '.github/actions', ref: branch
+  });
+  actions.status = actDir.status;
+  if (actDir.status === 200 && Array.isArray(actDir.body)) {
+    for (const d of actDir.body.filter((x) => x.type === 'dir').slice(0, MAX_COMPOSITE_ACTIONS)) {
+      for (const fname of ['action.yml', 'action.yaml']) {
+        const p = `${d.path}/${fname}`;
+        const file = await getWithStatus(octokit, 'GET /repos/{owner}/{repo}/contents/{path}', { owner, repo: name, path: p, ref: branch });
+        if (file.status === 404) continue;
+        if (file.status === 200 && typeof file.body?.content === 'string') {
+          actions.texts.push({ path: p, text: Buffer.from(file.body.content, 'base64').toString('utf8') });
+        } else {
+          actions.unread.push({ path: p, status: file.status });
+        }
+        break;
       }
     }
   }
@@ -211,6 +235,7 @@ export async function fetchSnapshot(octokit, owner, name) {
     workflows,
     workflowTexts,
     workflowUnread,
+    actions,
     upstreamWorkflows,
     forkActions,
     remoteWorkflows,

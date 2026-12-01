@@ -24,7 +24,8 @@ import {
   checkDependabotConfiguration,
   generateDependabotConfig,
   buildDependabotYaml,
-  enhanceDependabotWithAI
+  enhanceDependabotWithAI,
+  DEPENDABOT_HEADER
 } from '../../src/dependabot.js';
 import { _setConfigForTesting } from '../../src/config.js';
 import { upsertRepoFile, createConfigurationPR } from '../../src/github-api.js';
@@ -135,7 +136,7 @@ describe('dependabot', () => {
         'owner',
         'repo',
         '.github/dependabot.yml',
-        yaml.dump(depConfig, { noRefs: true }),
+        DEPENDABOT_HEADER + yaml.dump(depConfig, { noRefs: true }),
         'Add/Update Dependabot configuration'
       );
       expect(createConfigurationPR).not.toHaveBeenCalled();
@@ -151,7 +152,7 @@ describe('dependabot', () => {
         'owner',
         'repo',
         '.github/dependabot.yml',
-        yaml.dump(depConfig, { noRefs: true }),
+        DEPENDABOT_HEADER + yaml.dump(depConfig, { noRefs: true }),
         'Add/Update Dependabot configuration'
       );
       expect(createConfigurationPR).not.toHaveBeenCalled();
@@ -192,7 +193,7 @@ describe('dependabot', () => {
         'owner',
         'repo',
         '.github/dependabot.yml',
-        yaml.dump(depConfig, { noRefs: true }),
+        DEPENDABOT_HEADER + yaml.dump(depConfig, { noRefs: true }),
         'Update Dependabot configuration'
       );
       expect(upsertRepoFile).not.toHaveBeenCalled();

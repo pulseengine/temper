@@ -17,6 +17,7 @@ import { fetchSnapshot, evaluateRepo, getStandards } from './standards.js';
 import { selectSyncTargets } from './organization.js';
 import { buildReport, repoEntry, writeReport, iso, MAX_REPOS, CHECK_IDS, requiredContextsMirror } from './report.js';
 import { ciConcurrency } from './concurrency.js';
+import { actionsPinned } from './actions-pinned.js';
 import { trackOctokit, apiSnapshot, reviewTotals } from './report-stats.js';
 import {
   readmeBlocksSettings, loadModule, evaluateReadme, readmeCheck, writeSyncPr, TEMPLATES_DIR
@@ -35,7 +36,8 @@ export function reportSettings(config = getConfig()) {
     intervalMs: (Number(r.sweep_interval_hours) > 0 ? Number(r.sweep_interval_hours) : 12) * HOUR,
     windowDays: Number(r.review_window_days) > 0 ? Math.floor(Number(r.review_window_days)) : 7,
     requiredContextsMirror: r.required_contexts_mirror === true,
-    ciConcurrency: r.ci_concurrency === true
+    ciConcurrency: r.ci_concurrency === true,
+    actionsPinned: r.actions_pinned === true
   };
 }
 
@@ -62,7 +64,7 @@ export function buildInfo(root = ROOT) {
  * One sweep. Throws if the repo list cannot be read; per-repo read failures
  * become error_* checks instead.
  */
-export async function sweepOrg(octokit, org, std, now = Date.now, readme = null, { mirror = false, concurrency = false } = {}) {
+export async function sweepOrg(octokit, org, std, now = Date.now, readme = null, { mirror = false, concurrency = false, pinned = false } = {}) {
   const all = await octokit.paginate('GET /orgs/{org}/repos', { org, type: 'all', per_page: 100 });
   const targets = selectSyncTargets(all).sort((a, b) => a.name.localeCompare(b.name));
   const repos = [];
@@ -90,6 +92,16 @@ export async function sweepOrg(octokit, org, std, now = Date.now, readme = null,
           repo: r.name, code: c.check.code, findings: c.findings, unread: c.unread,
           parsed: `${c.parsed} of ${c.total} workflows parsed`
         }, 'ci-concurrency: not ok');
+      }
+    }
+    // pinned: actions.pinned (warte >= 1.6.64). Counts and samples go to the
+    // log only.
+    const ap = pinned && snap.repo?.status === 200 ? actionsPinned(snap) : null;
+    if (ap) {
+      entry.checks.push(ap.check);
+      if (ap.check.code !== 'ok' && ap.check.code !== 'not_applicable') {
+        getLogger().warn({ repo: r.name, code: ap.check.code, tag_only: ap.tag, coarse_comment: ap.coarse, pinned: ap.pinned, samples: ap.samples, unread: ap.unread },
+          'actions-pinned: not ok');
       }
     }
     // readme = {mod, templatesDir, syncs}: add readme.shared_blocks and collect
@@ -182,7 +194,7 @@ export function createReportSweep({ octokitFactory, org, taskStore, stateStore, 
       const octokit = trackOctokit(await octokitFactory());
       const readme = readmeContext(config);
       const repos = await sweepOrg(octokit, org, getStandards(config), clock, readme,
-        { mirror: settings.requiredContextsMirror, concurrency: settings.ciConcurrency });
+        { mirror: settings.requiredContextsMirror, concurrency: settings.ciConcurrency, pinned: settings.actionsPinned });
       if (repos.length > MAX_REPOS) {
         getLogger().error({ repos: repos.length, max: MAX_REPOS }, 'report: too many repos; previous report kept');
         return { written: false, error: 'too many repos' };

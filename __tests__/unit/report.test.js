@@ -469,6 +469,34 @@ describe('report sweep', () => {
     expect(reportSettings({}).requiredContextsMirror).toBe(false);
   });
 
+  it('pinned on adds actions.pinned per repo; off adds none', async () => {
+    const base = fakeOctokit({ good: compliantSnapshot('good'), bad: compliantSnapshot('bad') });
+    const sha = 'a'.repeat(40);
+    const files = {
+      good: `jobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@${sha} # v6.0.1\n`,
+      bad: 'jobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@v4\n'
+    };
+    const octokit = {
+      ...base,
+      request: async (r, p) => {
+        if (r === 'GET /repos/{owner}/{repo}/contents/{path}' && p.path === '.github/workflows') {
+          return { status: 200, data: [{ name: 'ci.yml', path: '.github/workflows/ci.yml' }] };
+        }
+        if (r === 'GET /repos/{owner}/{repo}/contents/{path}' && p.path === '.github/workflows/ci.yml') {
+          return { status: 200, data: { content: Buffer.from(files[p.repo]).toString('base64') } };
+        }
+        return base.request(r, p);
+      }
+    };
+    const on = await sweepOrg(octokit, 'pulseengine', std(), () => Date.parse(T), null, { pinned: true });
+    const pc = Object.fromEntries(on.map((x) => [x.name, x.checks.find((c) => c.id === 'actions.pinned')?.code]));
+    expect(pc).toEqual({ bad: 'missing', good: 'ok' });
+    const off = await sweepOrg(octokit, 'pulseengine', std(), () => Date.parse(T));
+    expect(off.flatMap((x) => x.checks).some((c) => c.id === 'actions.pinned')).toBe(false);
+    expect(reportSettings({ report: { actions_pinned: true } }).actionsPinned).toBe(true);
+    expect(reportSettings({}).actionsPinned).toBe(false);
+  });
+
   it('concurrency on adds ci.concurrency per repo; off adds none', async () => {
     const base = fakeOctokit({ good: compliantSnapshot('good'), bad: compliantSnapshot('bad') });
     const files = {
@@ -598,6 +626,13 @@ describe('protection.required_contexts_mirror', () => {
     const undecided = new Set(['error_api', 'error_permission']);
     r.repos[0].checks = ['ok', 'not_applicable', 'pr_not_cancelled', 'main_cancellable', 'release_cancellable', 'error_parse', 'error_api', 'error_permission']
       .map((c) => ({ id: 'ci.concurrency', ok: c === 'ok' || c === 'not_applicable' ? true : undecided.has(c) ? null : false, severity: 'medium', code: c }));
+    expect(validateReport(r)).toBeNull();
+  });
+  it('every actions.pinned code validates in a report', () => {
+    const r = warteSample();
+    const undecided = new Set(['error_api', 'error_permission']);
+    r.repos[0].checks = ['ok', 'not_applicable', 'missing', 'weaker_than_standard', 'error_api', 'error_permission']
+      .map((c) => ({ id: 'actions.pinned', ok: c === 'ok' || c === 'not_applicable' ? true : undecided.has(c) ? null : false, severity: 'medium', code: c }));
     expect(validateReport(r)).toBeNull();
   });
 });

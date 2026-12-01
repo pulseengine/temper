@@ -881,3 +881,27 @@ artifacts:
     links:
       - type: derives-from
         target: SC-002
+  - id: REQ-058
+    type: requirement
+    title: temper SHALL report whether every uses in a repo's workflows and composite actions is pinned to a full SHA with an exact version comment
+    status: implemented
+    description: >
+      Owner, 2026-12-01 (relayed by pulseengine.eu): Dependabot keeps a SHA
+      pin only when the workflow already pins `owner/action@<sha> # vX.Y.Z`,
+      and it rewrites only an exact-version comment; 907 pins in 33 repos
+      carried a coarse `# v2` / `# v31` (census 2026-12-01). Check
+      actions.pinned, severity medium: missing (a uses not pinned to a
+      40-hex SHA), weaker_than_standard (a coarse version comment, a
+      report-only nudge), error_api / error_permission when a directory or
+      listed file is unread, ok, not_applicable without workflows or
+      composite actions and for forks. A pin with no comment or a branch
+      comment is not flagged. Counts and samples go to temper's log only.
+      Accepted from warte v1.6.64; emitted only with report.actions_pinned.
+      The generated dependabot.yml carries the exact-version rule as a header.
+    fields:
+      priority: should
+      category: functional
+      effect: behaviour
+    links:
+      - type: derives-from
+        target: SC-007
