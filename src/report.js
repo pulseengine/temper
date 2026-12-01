@@ -290,6 +290,11 @@ export function requiredContextsMirror(snap) {
  * and for the label reconcile, never for the report.
  * @returns {{check: object, missing: string[]}|null}
  */
+// Bounds for labelsSynced: far above any real dependabot.yml (GitHub allows
+// 200 update entries per file).
+const MAX_DEPENDABOT_UPDATES = 200;
+const MAX_DEPENDABOT_LABELS = 50;
+
 export function labelsSynced(snap) {
   const file = snap.dependabotFile;
   if (!file) return null;
@@ -303,12 +308,16 @@ export function labelsSynced(snap) {
   } catch {
     return out('unknown');
   }
-  const named = [];
-  for (const u of Array.isArray(doc?.updates) ? doc.updates : []) {
-    for (const l of Array.isArray(u?.labels) ? u.labels : []) {
-      if (typeof l === 'string' && !named.includes(l)) named.push(l);
+  // The file is repo-controlled: YAML aliases can repeat one list many times,
+  // so walk a bounded number of entries and labels into a Set.
+  const set = new Set();
+  const updates = Array.isArray(doc?.updates) ? doc.updates.slice(0, MAX_DEPENDABOT_UPDATES) : [];
+  for (const u of updates) {
+    for (const l of Array.isArray(u?.labels) ? u.labels.slice(0, MAX_DEPENDABOT_LABELS) : []) {
+      if (typeof l === 'string') set.add(l);
     }
   }
+  const named = [...set];
   if (!named.length) return out('ok');
   const labels = snap.repoLabels;
   if (!labels || labels.status !== 200) return out(errorCode(labels?.status));

@@ -36,6 +36,15 @@ describe('labels.synced', () => {
     expect(labelsSynced(snap(ok(DEP), { status: 502, names: [] })).check).toMatchObject({ code: 'error_api', ok: null });
     expect(labelsSynced(snap(ok(DEP), null)).check.code).toBe('error_api');
   });
+  it('an alias-amplified dependabot.yml is walked within bounds', () => {
+    const labels = Array.from({ length: 2000 }, (_, i) => `l${i}`);
+    const text = `x: &e {package-ecosystem: npm, directory: /, labels: [${labels.join(', ')}]}\nupdates: [${Array(20000).fill('*e').join(', ')}]\n`;
+    const t0 = Date.now();
+    const r = labelsSynced(snap(ok(text), have()));
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(r.check.code).toBe('missing');
+    expect(r.missing).toHaveLength(50); // one entry's first 50 labels
+  });
   it('an older snapshot without the read yields no check', () => {
     expect(labelsSynced({})).toBeNull();
   });
