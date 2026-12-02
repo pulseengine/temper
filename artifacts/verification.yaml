@@ -575,3 +575,29 @@ artifacts:
     links:
       - type: verifies
         target: REQ-059
+
+  - id: VER-053
+    type: verification
+    title: Auto-merge with 0 required checks is drift and a sync turns it off; checks are written before auto-merge comes on
+    status: implemented
+    description: >
+      __tests__/unit/standards.test.js "auto-merge never on with 0 required
+      checks": a repo with binding checks and auto-merge on is no drift
+      (positive control); auto-merge on with no check required or intended is
+      drift (intended false, fix auto); off on such a repo is not drift;
+      configured but unwritten checks leave intended true and the current
+      state drift. enforceStandards writes allow_auto_merge false on a repo
+      without checks, writes the ruleset before auto-merge true where checks
+      are configured, and writes nothing when it already matches.
+      __tests__/integration/plan.test.js: the dry-run plan of a bare repo
+      carries exactly one auto-merge write, {allow_auto_merge: false}, and a
+      fork none. Mutants (unguarded clause dropped, intended ignoring checks,
+      blanket PATCH keeping auto-merge, enforce write dropped, unguarded
+      always false) each fail 1 to 4 tests.
+    fields:
+      method: automated-test
+      test-name: "auto-merge never on with 0 required checks"
+      test-location: __tests__/unit/standards.test.js
+    links:
+      - type: verifies
+        target: REQ-060
