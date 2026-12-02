@@ -554,7 +554,13 @@ export function evaluateRepo(snap, std) {
   if (std.require_pull_request) {
     f.push(finding('pull_request', 'true', fmt(st.pullRequest), !st.pullRequest, 'auto'));
   }
-  if (std.accepted_deviations?.has('required_reviews') && st.pullRequest && st.requiredApprovals < 1) {
+  // A repo-level count (standards.repos.<repo>.required_approving_review_count)
+  // is enforced, so the accepted org-wide deviation does not cover it.
+  const repoReviews = repoReviewCount(std, st.name);
+  if (repoReviews !== null) {
+    f.push(finding('required_reviews', `required approving reviews >= ${repoReviews}`,
+      `required approving reviews = ${st.requiredApprovals}`, st.requiredApprovals < repoReviews, 'auto'));
+  } else if (std.accepted_deviations?.has('required_reviews') && st.pullRequest && st.requiredApprovals < 1) {
     f.push(accepted('required_reviews', 'required approving reviews >= 1', `required approving reviews = ${st.requiredApprovals}`));
   }
 
@@ -655,12 +661,25 @@ export function intendedChecks(state, std) {
   });
 }
 
+/** standards.repos.<repo>.required_approving_review_count, or null when unset. */
+export function repoReviewCount(std, repo) {
+  const n = std.repos?.[repo]?.required_approving_review_count;
+  return Number.isInteger(n) && n >= 0 ? n : null;
+}
+
 export function buildManagedRuleset(protectionConfig, state, std) {
   const contexts = intendedChecks(state, std);
   const strict = state.mergeQueue ? std.queue_strict : state.legacyStrict || state.rulesetStrict;
+  // A repo-level review count overrides branch_protection's, so a sync keeps
+  // an owner-approved tightening instead of writing the org default back.
+  const reviews = repoReviewCount(std, state.name);
+  const reviewConfig = reviews === null ? {} : {
+    required_pull_request_reviews: { ...(protectionConfig.required_pull_request_reviews || {}), required_approving_review_count: reviews }
+  };
   return translateBranchProtectionToRuleset(
     {
       ...protectionConfig,
+      ...reviewConfig,
       require_signed_commits: std.required_signatures || protectionConfig.require_signed_commits,
       required_status_checks: {
         strict,
