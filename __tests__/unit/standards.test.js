@@ -655,6 +655,15 @@ describe('required checks are bound to the app that reports them', () => {
     expect(checks.every((c) => c.integration_id === 15368)).toBe(true);
   });
 
+  it('zwinger from config.yml: its 11 checks bound to Actions and one approving review (2026-12-02)', () => {
+    const snap = compliantSnapshot('zwinger');
+    const rs = buildManagedRuleset(REPO_CONFIG.branch_protection.default, deriveState(snap), std());
+    const named = bound(rs).filter((c) => REPO_CONFIG.standards.repos.zwinger.required_checks.includes(c.context));
+    expect(named).toHaveLength(11);
+    expect(named.every((c) => c.integration_id === 15368)).toBe(true);
+    expect(rs.rules.find((r) => r.type === 'pull_request').parameters.required_approving_review_count).toBe(1);
+  });
+
   it('a carried-over context keeps its app (legacy app_id or ruleset integration_id)', () => {
     const snap = compliantSnapshot('r');
     snap.protection.body.required_status_checks.checks = [{ context: 'build', app_id: 4242 }];
