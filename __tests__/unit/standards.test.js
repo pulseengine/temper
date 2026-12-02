@@ -326,6 +326,17 @@ describe('evaluateRepo', () => {
     expect(evaluateRepo(viaRuleset, std()).findings.some((f) => f.rule === 'required_reviews')).toBe(false);
   });
 
+  it('a repo-level review count is enforced: zwinger below 1 is drift, not an accepted deviation', () => {
+    const snap = compliantSnapshot('zwinger');
+    const rule = (ev) => ev.findings.find((f) => f.rule === 'required_reviews');
+    expect(rule(evaluateRepo(snap, std()))).toMatchObject({ drift: true, fix: 'auto', intended: 'required approving reviews >= 1' });
+    expect(rule(evaluateRepo(snap, std())).accepted).toBeUndefined();
+    snap.protection.body.required_pull_request_reviews.required_approving_review_count = 1;
+    expect(rule(evaluateRepo(snap, std()))).toMatchObject({ drift: false });
+    // negative control: another repo with 0 approvals stays an accepted deviation
+    expect(rule(evaluateRepo(compliantSnapshot('other'), std()))).toMatchObject({ drift: false, accepted: true });
+  });
+
   it('private repo on GitHub Free is unenforceable, but repo settings are still evaluated', () => {
     const snap = compliantSnapshot('priv');
     const msg = 'gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)';
@@ -404,6 +415,31 @@ describe('managed and tag rulesets', () => {
     expect(checks.required_status_checks.map((c) => c.context).sort()).toEqual(['build', 'hostname-scan']);
     expect(checks.strict_required_status_checks_policy).toBe(false);
     expect(rs.rules.map((r) => r.type)).toContain('required_signatures');
+  });
+
+  it('a repo-level review count goes into the managed ruleset, so a sync keeps it (zwinger, 2026-12-02)', () => {
+    const count = (name) => buildManagedRuleset(REPO_CONFIG.branch_protection.default, deriveState(compliantSnapshot(name)), std())
+      .rules.find((r) => r.type === 'pull_request').parameters.required_approving_review_count;
+    expect(count('zwinger')).toBe(1);
+    expect(count('other')).toBe(0);
+    // the live zwinger ruleset (count 1) matches, so ensureRepositoryRuleset leaves it unchanged
+    const desired = buildManagedRuleset(REPO_CONFIG.branch_protection.default, deriveState(compliantSnapshot('zwinger')), std());
+    const live = JSON.parse(JSON.stringify(desired));
+    expect(rulesetsMatch(live, desired)).toBe(true);
+    live.rules.find((r) => r.type === 'pull_request').parameters.required_approving_review_count = 0;
+    expect(rulesetsMatch(live, desired)).toBe(false);
+  });
+
+  it('standards.repos.<repo>.required_approving_review_count must be an integer 0..6', () => {
+    const withCount = (n) => {
+      const cfg = JSON.parse(JSON.stringify(REPO_CONFIG));
+      cfg.standards.repos.zwinger.required_approving_review_count = n;
+      return validateStandards(cfg);
+    };
+    for (const bad of [-1, 1.5, '1', 7]) {
+      expect(withCount(bad).join(' ')).toContain('standards.repos.zwinger.required_approving_review_count');
+    }
+    expect(withCount(1)).toEqual([]);
   });
 
   it('tag ruleset: the standard rules, the admin bypass, named tag-v-protection', () => {

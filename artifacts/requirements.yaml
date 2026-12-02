@@ -902,3 +902,48 @@ artifacts:
     links:
       - type: derives-from
         target: SC-007
+
+  - id: REQ-059
+    type: requirement
+    title: A repo-level required approving review count SHALL be enforced by the managed ruleset and checked as drift, so a sync never lowers it to the org default
+    status: implemented
+    description: >
+      standards.repos.<repo>.required_approving_review_count (integer 0..6)
+      replaces branch_protection's count in the managed ruleset that
+      enforceStandards writes; without it, a sync would PUT the org default
+      0 over an owner-approved tightening. The drift check intends ">= n"
+      for that repo (fix auto), and the org-wide accepted deviation for
+      required_reviews no longer covers it. First use: zwinger at 1, the
+      owner's decision applied 2026-12-02 ~07:55Z by pulseengine.eu to ruleset
+      28027887 after an agent self-merged workflow changes with no review.
+    fields:
+      priority: must
+      category: functional
+      effect: behaviour
+    links:
+      - type: derives-from
+        target: SC-002
+
+  - id: DD-008
+    type: design-decision
+    title: A per-repo review count lives in standards.repos and overrides branch_protection's count in the managed ruleset
+    status: implemented
+    fields:
+      decision: >
+        standards.repos.<repo>.required_approving_review_count, next to the
+        per-repo required_checks, sets the pull_request rule's count in the
+        ruleset buildManagedRuleset produces; every other review parameter
+        still comes from branch_protection.default.
+      rationale: >
+        The managed ruleset is rebuilt from config on every sync and PUT when
+        it differs, so a value set only on GitHub is reverted. One per-repo
+        key keeps the org default at 0 (the accepted deviation) while a repo
+        the owner tightened stays tightened.
+      alternatives: >
+        Raise the org default to 1 (the owner kept 0 until agents have their
+        own identity); stop comparing the count in rulesetsMatch (a lowered
+        count would then never be restored); per-repo branch_protection
+        blocks (getBranchProtectionConfig keys them by branch name, not repo).
+    links:
+      - type: satisfies
+        target: REQ-059

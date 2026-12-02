@@ -575,3 +575,24 @@ artifacts:
     links:
       - type: verifies
         target: REQ-057
+
+  - id: VER-052
+    type: verification
+    title: A repo-level review count reaches the managed ruleset and the drift check, with negative controls
+    status: implemented
+    description: >
+      __tests__/unit/standards.test.js: buildManagedRuleset gives zwinger 1
+      and another repo 0; a live ruleset at 1 matches the desired one and at
+      0 does not, so ensureRepositoryRuleset leaves 1 alone and restores it
+      from 0. zwinger at 0 approvals is drift (fix auto, not accepted) and at
+      1 is not; another repo at 0 stays an accepted deviation. The schema
+      rejects -1, 1.5, "1" and 7 and accepts 1. Mutants (override dropped
+      from the ruleset, drift never, repo finding skipped, no upper bound,
+      non-integer accepted) each fail one test.
+    fields:
+      method: automated-test
+      test-name: "repo-level review count"
+      test-location: __tests__/unit/standards.test.js
+    links:
+      - type: verifies
+        target: REQ-059
