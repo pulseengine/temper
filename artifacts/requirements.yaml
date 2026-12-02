@@ -926,3 +926,29 @@ artifacts:
     links:
       - type: satisfies
         target: REQ-059
+
+  - id: REQ-061
+    type: requirement
+    title: temper SHALL report the hostname-scan stub as its own check, workflow.hostname_scan, instead of folding it into standards.drift
+    status: implemented
+    description: >
+      pulseengine.eu, 2026-12-02: the 2026-12-02 report showed
+      standards.drift missing on 32 repos, and all 32 lack
+      .github/workflows/hostname-scan.yml, so one rollout item read as 32
+      unexplained drift lines. With report.hostname_scan_check, the
+      hostname_scan finding maps to workflow.hostname_scan, severity high:
+      ok (stub present and its context required), missing (stub absent),
+      weaker_than_standard (present, context not required), not_applicable
+      (held repo; forks and unenforceable repos carry only
+      protection.present), error_api / error_permission when the workflows
+      directory cannot be read. Each check stays {id, ok, severity, code}.
+      Id and codes agreed with warte (2026-12-02), accepted from warte
+      v1.6.68; warte rejects the whole report before that, so the flag ships
+      off until smithy confirms the hub runs 1.6.68.
+    fields:
+      priority: should
+      category: functional
+      effect: behaviour
+    links:
+      - type: derives-from
+        target: SC-002

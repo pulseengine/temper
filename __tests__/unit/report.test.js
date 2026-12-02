@@ -496,6 +496,27 @@ describe('report sweep', () => {
     expect(reportSettings({}).ciConcurrency).toBe(false);
   });
 
+  it('run() passes report.hostname_scan_check and report.ci_concurrency through to the sweep', async () => {
+    const file = path.join(dir, 'flags.json');
+    const kv = initKVStore(path.join(dir, 'kv-flags.db'), 'report_state');
+    const cfg = { ...REPO_CONFIG, report: { enabled: true, path: file, sweep_interval_hours: 12, hostname_scan_check: true, ci_concurrency: true } };
+    const sweep = createReportSweep({
+      octokitFactory: async () => fakeOctokit({ good: compliantSnapshot('good') }),
+      org: 'pulseengine', stateStore: kv, config: cfg, clock: () => Date.parse(T), build: BUILD
+    });
+    expect((await sweep.run()).written).toBe(true);
+    const ids = JSON.parse(fs.readFileSync(file, 'utf8')).repos[0].checks.map((c) => c.id);
+    expect(ids).toEqual(expect.arrayContaining(['workflow.hostname_scan', 'ci.concurrency']));
+  });
+
+  it('hostnameScan on emits workflow.hostname_scan per repo; off emits none', async () => {
+    const octokit = fakeOctokit({ good: compliantSnapshot('good') });
+    const on = await sweepOrg(octokit, 'pulseengine', std(), () => Date.parse(T), null, { hostnameScan: true });
+    expect(on.map((x) => x.checks.find((c) => c.id === 'workflow.hostname_scan')?.code)).toEqual(['ok']);
+    const off = await sweepOrg(octokit, 'pulseengine', std(), () => Date.parse(T));
+    expect(off.flatMap((x) => x.checks).some((c) => c.id === 'workflow.hostname_scan')).toBe(false);
+  });
+
   it('a build without a commit is refused, keeping the previous file', async () => {
     const file = path.join(dir, 'report.json');
     const sweep = createReportSweep({
@@ -599,5 +620,68 @@ describe('protection.required_contexts_mirror', () => {
     r.repos[0].checks = ['ok', 'not_applicable', 'pr_not_cancelled', 'main_cancellable', 'release_cancellable', 'error_parse', 'error_api', 'error_permission']
       .map((c) => ({ id: 'ci.concurrency', ok: c === 'ok' || c === 'not_applicable' ? true : undecided.has(c) ? null : false, severity: 'medium', code: c }));
     expect(validateReport(r)).toBeNull();
+  });
+});
+
+describe('workflow.hostname_scan (warte >= 1.6.68, behind report.hostname_scan_check)', () => {
+  const on = (snap, s = std()) => repoEntry(snap, evaluateRepo(snap, s), T, { hostnameScan: true });
+  const hs = (e) => e.checks.find((c) => c.id === 'workflow.hostname_scan');
+  const noStub = (name) => {
+    const s = compliantSnapshot(name);
+    s.workflows = ok([{ name: 'ci.yml', path: '.github/workflows/ci.yml' }]);
+    return s;
+  };
+
+  it('stub present and required: ok, and standards.drift carries nothing for it', () => {
+    const e = on(compliantSnapshot('good'));
+    expect(hs(e)).toEqual({ id: 'workflow.hostname_scan', ok: true, severity: 'high', code: 'ok' });
+  });
+
+  it('stub absent: missing on its own id, and standards.drift no longer reports it', () => {
+    const e = on(noStub('bare'));
+    expect(hs(e)).toEqual({ id: 'workflow.hostname_scan', ok: false, severity: 'high', code: 'missing' });
+    expect(byId(e)['standards.drift']).toBeUndefined();
+  });
+
+  it('negative control, flag off: the same repo folds it into standards.drift and emits no new id', () => {
+    const e = entry(noStub('bare'));
+    expect(hs(e)).toBeUndefined();
+    expect(byId(e)['standards.drift']).toMatchObject({ ok: false, code: 'missing' });
+  });
+
+  it('stub present but its context not required: weaker_than_standard', () => {
+    const s = compliantSnapshot('loose');
+    const strip = (rules) => rules.map((r) => (r.type === 'required_status_checks'
+      ? { ...r, parameters: { ...r.parameters, required_status_checks: [{ context: 'build' }] } } : r));
+    s.rulesets.items[0].rules = strip(s.rulesets.items[0].rules);
+    s.branchRules.body = strip(s.branchRules.body);
+    expect(hs(on(s))).toMatchObject({ ok: false, code: 'weaker_than_standard' });
+  });
+
+  it('held repo: not_applicable; unread workflows directory: error_*, never missing', () => {
+    const held = noStub('pulseengine-layers');
+    expect(hs(on(held, std()))).toMatchObject({ ok: true, code: 'not_applicable' });
+    const unread = noStub('r');
+    unread.workflows = { status: 502, body: {} };
+    expect(hs(on(unread))).toEqual({ id: 'workflow.hostname_scan', ok: null, severity: 'high', code: 'error_api' });
+    unread.workflows = { status: 403, body: {} };
+    expect(hs(on(unread))).toMatchObject({ ok: null, code: 'error_permission' });
+  });
+
+  it('every code validates in a report, with nothing but {id, ok, severity, code}', () => {
+    const r = warteSample();
+    r.repos[0].checks = [hs(on(compliantSnapshot('a'))), hs(on(noStub('b'))),
+      ...['not_applicable', 'weaker_than_standard', 'error_api', 'error_permission'].map((c) => ({
+        id: 'workflow.hostname_scan', ok: c === 'not_applicable' ? true : c.startsWith('error_') ? null : false, severity: 'high', code: c }))];
+    expect(validateReport(r)).toBeNull();
+    for (const c of r.repos[0].checks) expect(Object.keys(c).sort()).toEqual(['code', 'id', 'ok', 'severity']);
+  });
+
+  it('reportSettings reads the flag; config.yml ships it off; the schema wants a boolean', () => {
+    expect(reportSettings({ report: { hostname_scan_check: true } }).hostnameScan).toBe(true);
+    expect(reportSettings({}).hostnameScan).toBe(false);
+    const cfg = yaml.load(fs.readFileSync(path.join(__dirname, '..', '..', 'config.yml'), 'utf8'));
+    expect(cfg.report.hostname_scan_check).toBe(false);
+    expect(validateConfig({ report: { hostname_scan_check: 'yes' } }).errors.join(' ')).toContain('report.hostname_scan_check');
   });
 });

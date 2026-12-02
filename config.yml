@@ -303,6 +303,11 @@ report:
   # turn this on only once the hub runs 1.6.60. Workflow paths and the parse
   # count go to temper's log, never into the report.
   ci_concurrency: false
+  # workflow.hostname_scan: the hostname-scan stub is present and required,
+  # instead of one standards.drift line per repo (pulseengine.eu, 2026-12-02).
+  # warte accepts it from v1.6.68 and rejects the whole report before that;
+  # turn this on only once smithy confirms the hub runs 1.6.68.
+  hostname_scan_check: false
 
 # Shared README blocks (docs/readme-blocks.md). Off until smithy flips it in a
 # separate PR. With enabled: true, every report sweep runs the readme-blocks
