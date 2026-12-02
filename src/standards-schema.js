@@ -45,6 +45,10 @@ export function validateStandards(config = {}) {
       r.tag_include.some((t) => typeof t !== 'string' || !t.startsWith('refs/tags/')))) {
       errors.push(`standards.repos.${name}.tag_include must be a non-empty array of refs/tags/ patterns`);
     }
+    if (r?.required_approving_review_count !== undefined &&
+      (!Number.isInteger(r.required_approving_review_count) || r.required_approving_review_count < 0 || r.required_approving_review_count > 6)) {
+      errors.push(`standards.repos.${name}.required_approving_review_count must be an integer from 0 to 6`);
+    }
     if (r?.report_only !== undefined && (typeof r.report_only !== 'string' || !r.report_only)) {
       errors.push(`standards.repos.${name}.report_only must be a non-empty reason string`);
     }
