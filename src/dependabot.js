@@ -1,4 +1,4 @@
-import yaml from 'js-yaml';
+import { loadYaml, dumpYaml } from './yaml.js';
 import { getConfig, getDependabotLabels } from './config.js';
 import { getLogger } from './logger.js';
 import { upsertRepoFile, createConfigurationPR } from './github-api.js';
@@ -88,7 +88,7 @@ async function applyDependabotConfig(octokit, owner, repo, dependabotConfig) {
     // noRefs: true inlines repeated structures (e.g. shared `labels` arrays)
     // instead of emitting YAML anchors (`&ref_0` / `*ref_0`) that GitHub's
     // dependabot.yml parser rejects.
-    const yamlContent = yaml.dump(dependabotConfig, { noRefs: true });
+    const yamlContent = dumpYaml(dependabotConfig, { noRefs: true });
 
     if (usePR) {
       await createConfigurationPR(
@@ -133,7 +133,7 @@ async function checkExistingDependabotConfig(octokit, owner, repo) {
         { owner, repo, path: '.github/dependabot.yml' }
       );
 
-      const currentConfig = yaml.load(
+      const currentConfig = loadYaml(
         Buffer.from(dependabotResponse.data.content, 'base64').toString('utf8')
       );
       const targetConfig = config.dependabot;
@@ -225,7 +225,7 @@ async function checkDependabotConfiguration(octokit, owner, repo) {
         { owner, repo, path: '.github/dependabot.yml' }
       );
 
-      const currentConfig = yaml.load(
+      const currentConfig = loadYaml(
         Buffer.from(dependabotResponse.data.content, 'base64').toString('utf8')
       );
       const targetConfig = config.dependabot;
@@ -239,12 +239,12 @@ async function checkDependabotConfiguration(octokit, owner, repo) {
       } else {
         report += '### Current Configuration\n';
         report += '```yaml\n';
-        report += yaml.dump(currentConfig) + '\n';
+        report += dumpYaml(currentConfig) + '\n';
         report += '```\n\n';
 
         report += '### Target Configuration\n';
         report += '```yaml\n';
-        report += yaml.dump(targetConfig) + '\n';
+        report += dumpYaml(targetConfig) + '\n';
         report += '```\n\n';
 
         if (configsEqual(currentConfig, targetConfig)) {
@@ -371,7 +371,7 @@ async function enhanceDependabotWithAI(baseConfig, filePaths, aiConfig) {
       'Return ONLY valid YAML for a dependabot.yml file (version 2). Do not include markdown fences.';
 
     const userPrompt =
-      `Base dependabot.yml:\n${yaml.dump(baseConfig)}\n\n` +
+      `Base dependabot.yml:\n${dumpYaml(baseConfig)}\n\n` +
       `Repository files (sample):\n${filePaths.slice(0, 200).join('\n')}`;
 
     const response = await callLocalAI(
@@ -387,7 +387,7 @@ async function enhanceDependabotWithAI(baseConfig, filePaths, aiConfig) {
       return baseConfig;
     }
 
-    const enhanced = yaml.load(response);
+    const enhanced = loadYaml(response);
 
     // Validate: must be version 2 with updates array
     if (!enhanced || enhanced.version !== 2 || !Array.isArray(enhanced.updates)) {

@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import yaml from 'js-yaml';
+import { loadYaml } from './yaml.js';
 import { isForkRepo, getDefaultBranch } from './helpers.js';
 import { validateConfig } from './schema.js';
 import { getLogger } from './logger.js';
@@ -58,10 +58,10 @@ export function deepMerge(target, source) {
 
 export function loadConfig() {
   try {
-    config = yaml.load(fs.readFileSync(CONFIG_PATH, 'utf8')) || {};
+    config = loadYaml(fs.readFileSync(CONFIG_PATH, 'utf8')) || {};
 
     if (fs.existsSync(LOCAL_CONFIG_PATH)) {
-      const localConfig = yaml.load(fs.readFileSync(LOCAL_CONFIG_PATH, 'utf8')) || {};
+      const localConfig = loadYaml(fs.readFileSync(LOCAL_CONFIG_PATH, 'utf8')) || {};
       config = deepMerge(config, localConfig);
       getLogger().info('Merged local overrides from config.local.yml');
     }

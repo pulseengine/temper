@@ -1,7 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import yaml from 'js-yaml';
+import * as yaml from 'js-yaml';
 import { getStandards, evaluateRepo } from '../../src/standards.js';
 import { validateConfig } from '../../src/schema.js';
 import {

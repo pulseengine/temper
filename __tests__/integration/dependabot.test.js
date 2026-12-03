@@ -30,7 +30,7 @@ import { _setConfigForTesting } from '../../src/config.js';
 import { upsertRepoFile, createConfigurationPR } from '../../src/github-api.js';
 import { callLocalAI } from '../../src/ai-review.js';
 import { getLogger } from '../../src/logger.js';
-import yaml from 'js-yaml';
+import * as yaml from 'js-yaml';
 
 function createMockOctokit() {
   return {

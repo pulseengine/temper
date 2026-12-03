@@ -13,7 +13,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { deriveState } from './standards.js';
 import { parseRequiredContexts } from './required-contexts.js';
-import yaml from 'js-yaml';
+import { loadYaml } from './yaml.js';
 
 export const SCHEMA = 'temper-report.v1';
 export const MAX_BYTES = 1 << 20;
@@ -304,7 +304,7 @@ export function labelsSynced(snap) {
   if (file.status !== 200) return out(errorCode(file.status));
   let doc;
   try {
-    doc = yaml.load(file.text);
+    doc = loadYaml(file.text);
   } catch {
     return out('unknown');
   }
