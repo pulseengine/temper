@@ -459,6 +459,14 @@ describe('managed and tag rulesets', () => {
     expect(renderWorkflowTemplate('a@__TEMPER_PIN__ [__TEMPER_DEFAULT_BRANCH__]', { pin: 'c'.repeat(40), defaultBranch: 'master' }))
       .toBe(`a@${'c'.repeat(40)} [master]`);
   });
+
+  it('the stub template guards its self-hosted job fail-closed', () => {
+    const text = fs.readFileSync(path.join(__dirname, '..', '..', 'templates', 'workflows', 'hostname-scan.yml'), 'utf8');
+    const runsOn = yaml.load(text).jobs['hostname-scan']['runs-on'];
+    // self-hosted only when the event is not a PR or the PR head is this repo
+    expect(runsOn).toBe("${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('[\"self-hosted\",\"linux\",\"x64\",\"light\"]') || 'ubuntu-24.04' }}");
+    expect(runsOn).not.toMatch(/head\.repo\.fork/);
+  });
 });
 
 function recordingOctokit(existingRulesets = []) {

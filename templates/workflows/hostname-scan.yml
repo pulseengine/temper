@@ -22,7 +22,10 @@ concurrency:
 jobs:
   hostname-scan:
     name: hostname-scan
-    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","light"]') }}
+    # Fail-closed fork guard: only a PR whose head is this repository (or a
+    # non-PR event) reaches the self-hosted runner; a fork, or a deleted
+    # fork whose head repo is null, gets a hosted runner.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","light"]') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
