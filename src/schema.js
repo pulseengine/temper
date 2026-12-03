@@ -167,11 +167,15 @@ export function validateConfig(config) {
       if (rp.hostname_scan_check !== undefined && typeof rp.hostname_scan_check !== 'boolean') {
         errors.push('report.hostname_scan_check must be a boolean');
       }
-      for (const k of ['labels_synced', 'reconcile_labels']) {
+      for (const k of ['labels_synced', 'reconcile_labels', 'protection_bypass_actors', 'org_secrets_visibility',
+        'org_runner_groups', 'org_actions_pr_approval']) {
         if (rp[k] !== undefined && typeof rp[k] !== 'boolean') errors.push(`report.${k} must be a boolean`);
       }
       if (rp.path !== undefined && (typeof rp.path !== 'string' || !rp.path.startsWith('/'))) {
         errors.push('report.path must be an absolute path');
+      }
+      if (rp.org_model_path !== undefined && (typeof rp.org_model_path !== 'string' || !rp.org_model_path.startsWith('/'))) {
+        errors.push('report.org_model_path must be an absolute path');
       }
       for (const k of ['sweep_interval_hours', 'review_window_days']) {
         if (rp[k] !== undefined && (typeof rp[k] !== 'number' || rp[k] <= 0)) {

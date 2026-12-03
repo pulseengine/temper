@@ -668,3 +668,25 @@ artifacts:
     links:
       - type: verifies
         target: REQ-063
+
+  - id: VER-057
+    type: verification
+    title: The org drift checks report mismatch and floor, never ok on an unread part, and stay out of repos[].checks
+    status: implemented
+    description: >
+      __tests__/unit/org-model.test.js (22 tests): the model parser refuses
+      unknown keys, other schemas, duplicates and bad enums; each org check
+      is ok on a match, weaker_than_standard on each kind of drift and on a
+      floor breach (including a model that records a wide secret), and
+      error_* when a read fails; protection.bypass_actors flags an App
+      bypassing the default branch but not a tag ruleset or the admin role;
+      with every flag off no org endpoint is read; validateReport refuses an
+      org.* id under repos[].checks. Negative control: with the four floor
+      checks disabled in src/org-model.js, 5 of 22 fail.
+    fields:
+      method: automated-test
+      test-name: "org.secrets_visibility"
+      test-location: __tests__/unit/org-model.test.js
+    links:
+      - type: verifies
+        target: REQ-064

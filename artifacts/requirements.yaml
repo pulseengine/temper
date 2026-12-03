@@ -1068,3 +1068,51 @@ artifacts:
     links:
       - type: satisfies
         target: REQ-063
+
+  - id: REQ-064
+    type: requirement
+    title: temper SHALL report org control-plane drift against smithy's model and the SC-SEC-022 floor, as protection.bypass_actors and three org_checks, each behind its own flag
+    status: implemented
+    description: >
+      The owner, 2026-12-03 (first-hand via pulseengine.eu and smithy):
+      smithy's private model is the record of the org control plane, and
+      only the four drift checks are built. org.secrets_visibility,
+      org.runner_groups and org.actions_pr_approval go in org_checks;
+      protection.bypass_actors per repo. A check is weaker_than_standard
+      when live and model differ in either direction, or when live or the
+      model is below the floor: a secret not limited to selected repos; a
+      runner group open to all repos, to public repos or to any workflow;
+      Actions allowed to approve pull requests; any actor other than the
+      admin role able to bypass a default-branch rule ("Mismatch and floor").
+      With no readable model only the floor applies. An unreadable part is
+      error_*, never ok. Names go to temper's log with the case that fired;
+      the report carries codes only.
+    fields:
+      priority: must
+      category: functional
+      effect: behaviour
+    links:
+      - type: derives-from
+        target: SC-009
+
+  - id: DD-012
+    type: design-decision
+    title: The org model is a strict, names-only file smithy deploys next to temper's config; a refused or missing model falls back to the floor
+    status: implemented
+    fields:
+      decision: >
+        smithy generates smithy-org-model.v1 (schema, secrets, runner_groups,
+        actions, apps, rulesets) from its full model and deploys it at
+        report.org_model_path. temper refuses unknown keys, duplicate names
+        and other schemas, then applies the floor alone.
+      rationale: >
+        The model lives in a private repo the temper token cannot read, and
+        values never leave smithy. Refusing instead of half-reading makes a
+        schema change visible; the floor keeps a missing file from turning
+        a security check green.
+      alternatives: >
+        temper fetches smithy's repo (needs a private-repo read); drift only,
+        without the floor (a model that records today's gaps would pass).
+    links:
+      - type: satisfies
+        target: REQ-064

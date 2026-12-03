@@ -34,8 +34,14 @@ export const CHECK_IDS = [
   'ci.concurrency',
   // warte >= 1.6.68; emitted only with report.hostname_scan_check. Without it
   // the hostname_scan finding folds into standards.drift.
-  'workflow.hostname_scan'
+  'workflow.hostname_scan',
+  // warte >= 1.6.70; each emitted only with its report.<flag> (src/org-model.js).
+  // A repo check; the org.* ids go only in org_checks (warte refuses them
+  // under repos[].checks).
+  'protection.bypass_actors',
+  'org.secrets_visibility', 'org.runner_groups', 'org.actions_pr_approval'
 ];
+export const ORG_CHECK_IDS = ['org.secrets_visibility', 'org.runner_groups', 'org.actions_pr_approval'];
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
 export const CODES = [
   'ok', 'missing', 'weaker_than_standard', 'stricter_than_standard', 'divergent_declared',
@@ -66,7 +72,7 @@ const RULE_MAP = {
 
 const ABSENT = /^(none|false|absent|unknown|stub absent.*)$/;
 
-function check(id, severity, code) {
+export function check(id, severity, code) {
   return { id, ok: UNDECIDED.has(code) ? null : code === 'ok' || code === 'not_applicable' || code === 'stricter_than_standard' || code === 'divergent_declared', severity, code };
 }
 
@@ -221,7 +227,8 @@ export function validateReport(r) {
   for (const [i, repo] of r.repos.entries()) {
     if (!closed(repo, ['name', 'checked_at', 'default_branch', 'checks']) || !ident(repo.name) ||
         !ident(repo.default_branch) || !time(repo.checked_at) || !Array.isArray(repo.checks) ||
-        repo.checks.length > MAX_CHECKS || !repo.checks.every(validCheck)) return `invalid repos[${i}]`;
+        repo.checks.length > MAX_CHECKS || !repo.checks.every(validCheck) ||
+        repo.checks.some((c) => ORG_CHECK_IDS.includes(c.id))) return `invalid repos[${i}]`;
   }
   if (!closed(r.reviews, ['window_days', 'posted', 'suppressed_no_findings', 'findings', 'dropped_unquoted', 'rivet_oracle_runs', 'errors']) ||
       !Object.values(r.reviews).every(uint)) return bad('reviews');
