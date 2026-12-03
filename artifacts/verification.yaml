@@ -622,3 +622,28 @@ artifacts:
     links:
       - type: verifies
         target: REQ-060
+
+  - id: VER-054
+    type: verification
+    title: workflow.hostname_scan maps each stub state to its agreed code only behind its flag
+    status: implemented
+    description: >
+      __tests__/unit/report.test.js "workflow.hostname_scan": stub present and
+      required is ok; stub absent is missing with no standards.drift line;
+      flag off folds the same repo into standards.drift and emits no new id
+      (negative control); stub present but not required is
+      weaker_than_standard; a held repo is not_applicable; a 502 or 403 on the
+      workflows directory is error_api or error_permission, never missing.
+      Every code validates in a report and every check carries only id, ok,
+      severity and code. sweepOrg emits it only with hostnameScan, and run()
+      passes report.hostname_scan_check (and report.ci_concurrency) through.
+      config.yml ships the flag off; the schema wants a boolean. Mutants (flag
+      ignored, never mapped, held not n/a, unread as missing, setting always
+      on, sweep or run dropping the flag) each fail at least one test.
+    fields:
+      method: automated-test
+      test-name: "workflow.hostname_scan"
+      test-location: __tests__/unit/report.test.js
+    links:
+      - type: verifies
+        target: REQ-061

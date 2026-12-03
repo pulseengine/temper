@@ -37,6 +37,7 @@ export function reportSettings(config = getConfig()) {
     windowDays: Number(r.review_window_days) > 0 ? Math.floor(Number(r.review_window_days)) : 7,
     requiredContextsMirror: r.required_contexts_mirror === true,
     ciConcurrency: r.ci_concurrency === true,
+    hostnameScan: r.hostname_scan_check === true,
     labelsSynced: r.labels_synced === true,
     reconcileLabels: r.reconcile_labels === true
   };
@@ -65,13 +66,15 @@ export function buildInfo(root = ROOT) {
  * One sweep. Throws if the repo list cannot be read; per-repo read failures
  * become error_* checks instead.
  */
-export async function sweepOrg(octokit, org, std, now = Date.now, readme = null, { mirror = false, concurrency = false, labels = false, labelFixes = null } = {}) {
+export async function sweepOrg(octokit, org, std, now = Date.now, readme = null, { mirror = false, concurrency = false, hostnameScan = false, labels = false, labelFixes = null } = {}) {
   const all = await octokit.paginate('GET /orgs/{org}/repos', { org, type: 'all', per_page: 100 });
   const targets = selectSyncTargets(all).sort((a, b) => a.name.localeCompare(b.name));
   const repos = [];
   for (const r of targets) {
     const snap = await fetchSnapshot(octokit, org, r.name);
-    const entry = repoEntry(snap, evaluateRepo(snap, std), iso(now()));
+    // hostnameScan: workflow.hostname_scan (warte >= 1.6.68) instead of
+    // folding the stub finding into standards.drift.
+    const entry = repoEntry(snap, evaluateRepo(snap, std), iso(now()), { hostnameScan });
     if (!entry) continue;
     // mirror: protection.required_contexts_mirror (warte >= 1.6.56). The
     // context names go to the log only, never into the report.
@@ -220,7 +223,8 @@ export function createReportSweep({ octokitFactory, org, taskStore, stateStore, 
       const readme = readmeContext(config);
       const labelFixes = settings.reconcileLabels ? [] : null;
       const repos = await sweepOrg(octokit, org, getStandards(config), clock, readme,
-        { mirror: settings.requiredContextsMirror, concurrency: settings.ciConcurrency, labels: settings.labelsSynced, labelFixes });
+        { mirror: settings.requiredContextsMirror, concurrency: settings.ciConcurrency, hostnameScan: settings.hostnameScan,
+          labels: settings.labelsSynced, labelFixes });
       if (repos.length > MAX_REPOS) {
         getLogger().error({ repos: repos.length, max: MAX_REPOS }, 'report: too many repos; previous report kept');
         return { written: false, error: 'too many repos' };

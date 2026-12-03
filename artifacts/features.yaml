@@ -62,6 +62,8 @@ artifacts:
         target: REQ-056
       - type: satisfies
         target: REQ-057
+      - type: satisfies
+        target: REQ-061
 
   - id: FEAT-005
     type: feature

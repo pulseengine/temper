@@ -164,8 +164,11 @@ export function validateConfig(config) {
       if (rp.ci_concurrency !== undefined && typeof rp.ci_concurrency !== 'boolean') {
         errors.push('report.ci_concurrency must be a boolean');
       }
+      if (rp.hostname_scan_check !== undefined && typeof rp.hostname_scan_check !== 'boolean') {
+        errors.push('report.hostname_scan_check must be a boolean');
+      }
       for (const k of ['labels_synced', 'reconcile_labels']) {
-        if (rp[k] !== undefined && typeof rp[k] !== 'boolean') errors.push(`report. must be a boolean`);
+        if (rp[k] !== undefined && typeof rp[k] !== 'boolean') errors.push(`report.${k} must be a boolean`);
       }
       if (rp.path !== undefined && (typeof rp.path !== 'string' || !rp.path.startsWith('/'))) {
         errors.push('report.path must be an absolute path');

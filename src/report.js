@@ -31,7 +31,10 @@ export const CHECK_IDS = [
   // warte >= 1.6.56; emitted only with report.required_contexts_mirror.
   'protection.required_contexts_mirror',
   // warte >= 1.6.60; emitted only with report.ci_concurrency (src/concurrency.js).
-  'ci.concurrency'
+  'ci.concurrency',
+  // warte >= 1.6.68; emitted only with report.hostname_scan_check. Without it
+  // the hostname_scan finding folds into standards.drift.
+  'workflow.hostname_scan'
 ];
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
 export const CODES = [
@@ -85,7 +88,7 @@ export function reportIdent(s) {
  * Map one evaluateRepo() result (and its snapshot) to a report repo entry.
  * Returns null for repos outside the report (archived).
  */
-export function repoEntry(snap, evaluation, checkedAt) {
+export function repoEntry(snap, evaluation, checkedAt, { hostnameScan = false } = {}) {
   const status = snap.repo?.status;
   if (status !== 200) {
     return {
@@ -111,7 +114,8 @@ export function repoEntry(snap, evaluation, checkedAt) {
 
   const folded = new Map();
   for (const f of evaluation.findings) {
-    const mapped = RULE_MAP[f.rule] || (f.rule === 'merge_queue' ? null : ['standards.drift', 'medium']);
+    const mapped = (hostnameScan && f.rule === 'hostname_scan' ? ['workflow.hostname_scan', 'high'] : RULE_MAP[f.rule]) ||
+      (f.rule === 'merge_queue' ? null : ['standards.drift', 'medium']);
     if (!mapped) continue;
     const [id, severity] = mapped;
     const prev = folded.get(id) || { severity, drift: false, absent: false, accepted: false, stricter: false };
@@ -130,6 +134,14 @@ export function repoEntry(snap, evaluation, checkedAt) {
     else if (v.accepted) { code = 'divergent_declared'; severity = 'low'; }
     else if (v.stricter) code = 'stricter_than_standard';
     byId.set(id, check(id, severity, code));
+  }
+  // workflow.hostname_scan, as agreed with warte (v1.6.68): a held repo is
+  // not_applicable, and an unread workflows directory is never "missing".
+  if (byId.has('workflow.hostname_scan')) {
+    const ws = snap.workflows?.status;
+    const code = ws !== undefined && ws !== 200 && ws !== 404 ? errorCode(ws)
+      : declared ? 'not_applicable' : byId.get('workflow.hostname_scan').code;
+    byId.set('workflow.hostname_scan', check('workflow.hostname_scan', 'high', code));
   }
   return { ...base, checks: [...byId.values()].sort((a, b) => CHECK_IDS.indexOf(a.id) - CHECK_IDS.indexOf(b.id)) };
 }
