@@ -327,6 +327,18 @@ report:
   # warte accepts it from v1.6.68 and rejects the whole report before that;
   # turn this on only once smithy confirms the hub runs 1.6.68.
   hostname_scan_check: false
+  # Org control-plane drift (owner, 2026-12-03; src/org-model.js). Each check
+  # is weaker_than_standard when the live org differs from smithy's model
+  # (smithy-org-model.v1 at org_model_path, deployed by smithy, never in this
+  # repo) or when the model or live state is below the SC-SEC-022 floor
+  # ("Mismatch and floor"). Without a model only the floor applies. warte
+  # accepts the ids from v1.6.70; turn each on only once the hub runs it.
+  # The org.* reads need the App's Organization administration, secrets and
+  # self-hosted runners read; until then they report error_permission.
+  protection_bypass_actors: false
+  org_secrets_visibility: false
+  org_runner_groups: false
+  org_actions_pr_approval: false
   # labels.synced: every label named in .github/dependabot.yml exists in the
   # repo (owner, 2026-12-01). warte 1.6.60 accepts it (confirmed 2026-12-01).
   labels_synced: true
