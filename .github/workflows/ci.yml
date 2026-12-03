@@ -156,8 +156,23 @@ jobs:
         run: python3 -m unittest discover -s .github/actions/hostname-scan -p 'test_*.py' -v
       - name: Python 3.9 floor
         run: pipx run --spec vermin==1.9.2 vermin -t=3.9- --no-tips --violations .github/actions/hostname-scan/
+      # Without the denylist the scan checks only its built-in shapes and
+      # passes named private hosts. Same gate as the stub temper distributes:
+      # fork PRs and Dependabot runs get no Actions secrets and skip it; the
+      # merge_group and push runs enforce it.
+      - name: Denylist present
+        if: github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          DENYLIST: ${{ secrets.HOSTNAME_SCAN_DENYLIST }}
+        run: |
+          if [ -z "${DENYLIST//[[:space:]]/}" ]; then
+            echo "::error::HOSTNAME_SCAN_DENYLIST is empty or not visible to this repo; the org secret must list this repo"
+            exit 1
+          fi
       - name: Scan this change
         uses: ./.github/actions/hostname-scan
+        with:
+          denylist: ${{ secrets.HOSTNAME_SCAN_DENYLIST }}
 
   # The skipped-required-check probe temper distributes (docs/gate-probe.md):
   # its self-test (a fail-open detector must be caught) and the 3.9 floor.
