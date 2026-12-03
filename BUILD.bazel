@@ -12,6 +12,13 @@ js_library(
 )
 
 js_library(
+    name = "workflow_templates",
+    # A unit test checks the stub template's fork guard.
+    srcs = glob(["templates/workflows/*.yml"]),
+    visibility = ["//__tests__:__pkg__"],
+)
+
+js_library(
     name = "jest_config",
     srcs = [
         "jest.config.cjs",

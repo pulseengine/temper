@@ -1,6 +1,3 @@
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
 import { normalizeRepoInput, getDefaultBranch } from './helpers.js';
 import { getLogger } from './logger.js';
 import {
@@ -23,9 +20,6 @@ import {
   fixDependabotPRLabels
 } from './dependabot.js';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const readTemplate = (rel) => fs.readFileSync(path.resolve(ROOT, rel), 'utf8');
-
 /**
  * Apply the org standards (config.yml `standards:`) to one repo. Forks get no
  * branch enforcement unless `standards.include_forks` is set (their default
@@ -35,9 +29,7 @@ const readTemplate = (rel) => fs.readFileSync(path.resolve(ROOT, rel), 'utf8');
 async function applyStandards(octokit, owner, repo, defaultBranch, protectionConfig, std, { skipWorkflows }) {
   const snap = await fetchSnapshot(octokit, owner, repo);
   const stdForRun = skipWorkflows ? { ...std, required_workflows: [] } : std;
-  const { evaluation, actions } = await enforceStandards(octokit, owner, protectionConfig, snap, stdForRun, {
-    readTemplate
-  });
+  const { evaluation, actions } = await enforceStandards(octokit, owner, protectionConfig, snap, stdForRun);
   if (evaluation.scope === 'fork') {
     // Report-only: a ruleset requiring our signatures / non-fast-forward on a
     // fork's default branch breaks syncing it from upstream.
