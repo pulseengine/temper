@@ -475,6 +475,71 @@ function recordingOctokit(existingRulesets = []) {
   };
 }
 
+/** A repo requiring no check and with no stub: the zwinger#86 shape. */
+function noChecksSnapshot(name = 'bare') {
+  const snap = compliantSnapshot(name);
+  snap.protection.body.required_status_checks = null;
+  const strip = (rules) => rules.filter((r) => r.type !== 'required_status_checks');
+  snap.rulesets.items[0].rules = strip(snap.rulesets.items[0].rules);
+  snap.branchRules.body = strip(snap.branchRules.body);
+  snap.workflows = ok([{ name: 'ci.yml', path: '.github/workflows/ci.yml' }]);
+  return snap;
+}
+
+describe('auto-merge never on with 0 required checks (2026-12-02)', () => {
+  const bp = REPO_CONFIG.branch_protection.default;
+  const am = (ev) => ev.findings.find((f) => f.rule === 'auto_merge');
+  const autoWrites = (kit) => kit.calls.filter((c) => c[0] === 'PATCH /repos/{owner}/{repo}' && 'allow_auto_merge' in c[1]);
+
+  it('positive control: required checks binding and auto-merge on is no drift', () => {
+    expect(am(evaluateRepo(compliantSnapshot('r'), std()))).toMatchObject({ drift: false, intended: 'true' });
+  });
+
+  it('auto-merge on, no check required or intended: drift, intended off, fixed by a sync', () => {
+    const f = am(evaluateRepo(noChecksSnapshot(), std()));
+    expect(f).toMatchObject({ drift: true, intended: 'false', fix: 'auto', actual: 'true with 0 required checks binding' });
+    expect(f.note).toContain('required_checks');
+  });
+
+  it('auto-merge off on a repo with no checks is not drift', () => {
+    const snap = noChecksSnapshot();
+    snap.repo.body.allow_auto_merge = false;
+    expect(am(evaluateRepo(snap, std()))).toMatchObject({ drift: false, intended: 'false' });
+  });
+
+  it('checks configured but not yet written: intended on, yet on today is still drift until the sync', () => {
+    const s = std({ repos: { bare: { required_checks: ['ci'] } } });
+    expect(am(evaluateRepo(noChecksSnapshot(), s))).toMatchObject({ drift: true, intended: 'true' });
+  });
+
+  it('a sync turns auto-merge off where no check exists', async () => {
+    const snap = noChecksSnapshot();
+    const kit = recordingOctokit([snap.rulesets.items[0]]);
+    const { actions } = await enforceStandards(kit, 'pulseengine', bp, snap, std({ required_workflows: [] }), {});
+    expect(autoWrites(kit).map((c) => c[1].allow_auto_merge)).toEqual([false]);
+    expect(actions).toContain('auto-merge off (no required checks)');
+  });
+
+  it('a sync writes the checks first, then turns auto-merge on', async () => {
+    const snap = noChecksSnapshot();
+    snap.repo.body.allow_auto_merge = false;
+    const kit = recordingOctokit([snap.rulesets.items[0]]);
+    await enforceStandards(kit, 'pulseengine', bp, snap, std({ required_workflows: [], repos: { bare: { required_checks: ['ci'] } } }), {});
+    const routes = kit.calls.map((c) => c[0]);
+    const put = routes.indexOf('PUT /repos/{owner}/{repo}/rulesets/{ruleset_id}');
+    const on = kit.calls.findIndex((c) => c[0] === 'PATCH /repos/{owner}/{repo}' && c[1].allow_auto_merge === true);
+    expect(put).toBeGreaterThanOrEqual(0);
+    expect(on).toBeGreaterThan(put);
+  });
+
+  it('no write when auto-merge already matches', async () => {
+    const snap = compliantSnapshot('r');
+    const kit = recordingOctokit([snap.rulesets.items[0]]);
+    await enforceStandards(kit, 'pulseengine', bp, snap, std(), {});
+    expect(autoWrites(kit)).toEqual([]);
+  });
+});
+
 describe('enforceStandards', () => {
   const bp = REPO_CONFIG.branch_protection.default;
 

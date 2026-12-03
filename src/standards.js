@@ -458,6 +458,15 @@ export function deriveState(snap) {
 
 // ── Evaluation ──────────────────────────────────────────────────────────────
 
+/**
+ * Auto-merge as temper intends it: standards.merge.allow_auto_merge, but
+ * never on while the repo would have no required check (the managed ruleset
+ * a sync writes carries intendedContexts).
+ */
+export function intendedAutoMerge(state, std) {
+  return std.merge.allow_auto_merge === true && intendedContexts(state, std).length > 0;
+}
+
 /** The required-status-check contexts temper intends for a repo. */
 export function intendedContexts(state, std) {
   const override = std.repos?.[state.name]?.required_checks;
@@ -515,9 +524,17 @@ export function evaluateRepo(snap, std) {
     }
   }
   if (m.allow_auto_merge !== undefined) {
-    f.push(finding('auto_merge', fmt(m.allow_auto_merge), fmt(st.settings.allow_auto_merge),
-      st.settings.allow_auto_merge !== m.allow_auto_merge, st.planBlocked ? 'blocked' : 'auto',
-      st.planBlocked ? 'auto-merge on a private repo needs a paid plan' : ''));
+    // Never auto-merge on + 0 required checks: auto-merge then merges a PR
+    // before CI runs (zwinger#86, 2026-12-02). Intended on only when the
+    // repo will have a required check after a sync; on while none binds
+    // admins today is drift.
+    const want = intendedAutoMerge(st, std);
+    const actual = st.settings.allow_auto_merge;
+    const unguarded = actual === true && st.bindingContexts.length === 0;
+    f.push(finding('auto_merge', fmt(want), fmt(actual) + (unguarded ? ' with 0 required checks binding' : ''),
+      actual !== want || unguarded, st.planBlocked ? 'blocked' : 'auto',
+      st.planBlocked ? 'auto-merge on a private repo needs a paid plan'
+        : (m.allow_auto_merge === true && !want ? 'auto-merge stays off until the repo has required checks (standards.repos.<repo>.required_checks)' : '')));
   }
   if (m.allow_update_branch !== undefined) {
     f.push(finding('update_branch', `allow_update_branch=${m.allow_update_branch}`,
@@ -751,6 +768,15 @@ export async function enforceStandards(octokit, owner, protectionConfig, snap, s
   const managed = buildManagedRuleset(protectionConfig, st, std);
   const r = await ensureRepositoryRuleset(octokit, owner, repo, managed);
   if (r.action !== 'unchanged') done.push(`ruleset "${managed.name}": ${r.action}`);
+
+  // After the ruleset, so auto-merge comes on only once required checks exist.
+  if (std.merge.allow_auto_merge !== undefined) {
+    const want = intendedAutoMerge(st, std);
+    if (st.settings.allow_auto_merge !== want) {
+      await octokit.request('PATCH /repos/{owner}/{repo}', { owner, repo, allow_auto_merge: want });
+      done.push(`auto-merge ${want ? 'on' : 'off (no required checks)'}`);
+    }
+  }
 
   if (std.no_bypass && std.fix_foreign_bypass) {
     for (const b of st.rulesetBypass) {
