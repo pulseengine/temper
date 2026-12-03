@@ -131,8 +131,9 @@ standards:
       template: templates/workflows/hostname-scan.yml
       # Commit sha of pulseengine/temper that carries
       # .github/actions/hostname-scan (unchanged since #77). main 8b93a3e,
-      # whose main CI completed success. With a pin the plan lists each
-      # repo's stub PR; nothing opens until a sync runs.
+      # whose main CI completed success. temper never writes the stub (the
+      # App has no workflows permission, owner 2026-12-03): an absent stub is
+      # a finding for the owner, who pushes a prepared branch.
       pin: "8b93a3eb0b420630b5be75d853027cd396a2b3a8"
   # Per-repo required checks, where the repo requires none today. Names are
   # the check runs the repo's PR workflows actually report (verified on main

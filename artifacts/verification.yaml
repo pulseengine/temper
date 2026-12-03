@@ -647,3 +647,24 @@ artifacts:
     links:
       - type: verifies
         target: REQ-061
+
+  - id: VER-056
+    type: verification
+    title: enforceStandards never writes a stub; an absent pinned stub is an owner finding and the other fixes still land
+    status: implemented
+    description: >
+      __tests__/unit/standards.test.js "never writes the stub": with a pinned
+      absent stub and enforce_admins off, the enforce_admins fix lands while
+      no contents PUT, git ref POST or pulls POST is made and no action names
+      the stub; the hostname_scan finding has drift and fix 'owner'. "absent
+      stub with no pin is blocked": pinned absent is 'owner' with the
+      workflows note, unpinned is 'blocked', present but not required is
+      'auto'. Negative control: both tests fail against main c07e843's
+      standards.js (2 failed, 70 passed).
+    fields:
+      method: automated-test
+      test-name: "never writes the stub"
+      test-location: __tests__/unit/standards.test.js
+    links:
+      - type: verifies
+        target: REQ-063

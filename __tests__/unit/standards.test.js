@@ -383,7 +383,7 @@ describe('evaluateRepo', () => {
       .toEqual(['standards.repos.x.report_only must be a non-empty reason string']);
   });
 
-  it('hostname-scan: absent stub with no pin is blocked; with a pin it is auto', () => {
+  it('hostname-scan: absent stub with no pin is blocked; with a pin it is the owner\'s push', () => {
     const snap = compliantSnapshot();
     snap.workflows = ok([{ name: 'ci.yml', path: '.github/workflows/ci.yml' }]);
     snap.branchRules.body[4].parameters.required_status_checks = [{ context: 'build' }];
@@ -392,8 +392,13 @@ describe('evaluateRepo', () => {
     expect(f1).toMatchObject({ drift: true, fix: 'blocked' });
     // config.yml pins it (a 40-hex temper main sha), so the stub is plannable
     expect(std().required_workflows[0].pin).toMatch(/^[0-9a-f]{40}$/);
-    expect(evaluateRepo(snap, std()).findings.find((x) => x.rule === 'hostname_scan').fix).toBe('auto');
+    expect(evaluateRepo(snap, std()).findings.find((x) => x.rule === 'hostname_scan')).toMatchObject({ drift: true, fix: 'owner' });
     const pinned = std({ required_workflows: [{ ...std().required_workflows[0], pin: 'b'.repeat(40) }] });
+    const f2 = evaluateRepo(snap, pinned).findings.find((x) => x.rule === 'hostname_scan');
+    expect(f2).toMatchObject({ drift: true, fix: 'owner' });
+    expect(f2.note).toMatch(/cannot write \.github\/workflows/);
+    // present but its context not required: temper adds the context itself
+    snap.workflows = ok([{ name: 'hostname-scan.yml', path: '.github/workflows/hostname-scan.yml' }]);
     expect(evaluateRepo(snap, pinned).findings.find((x) => x.rule === 'hostname_scan').fix).toBe('auto');
   });
 
@@ -610,22 +615,21 @@ describe('enforceStandards', () => {
     expect(patch[1]).toMatchObject({ strict: false });
   });
 
-  it('opens the stub PR only when pinned, rendering the pin in', async () => {
+  it('never writes the stub: an absent pinned stub is reported, the other fixes still land', async () => {
     const snap = compliantSnapshot('r');
     snap.workflows = ok([]);
-    const sha = 'd'.repeat(40);
-    const pinned = std({ required_workflows: [{ ...std().required_workflows[0], pin: sha }] });
-    const readTemplate = jest.fn().mockReturnValue('uses: x@__TEMPER_PIN__');
+    snap.protection.body.enforce_admins.enabled = false;
+    const pinned = strict({ required_workflows: [{ ...std().required_workflows[0], pin: 'd'.repeat(40) }] });
     const kit = recordingOctokit([snap.rulesets.items[0]]);
-    const { actions } = await enforceStandards(kit, 'pulseengine', REPO_CONFIG.branch_protection.default, snap, pinned, { readTemplate });
-    expect(actions).toContain('PR: add .github/workflows/hostname-scan.yml');
-    const put = kit.calls.find((c) => c[0] === 'PUT /repos/{owner}/{repo}/contents/{path}');
-    expect(Buffer.from(put[1].content, 'base64').toString()).toBe(`uses: x@${sha}`);
-
-    const kit2 = recordingOctokit([snap.rulesets.items[0]]);
-    const unpinned = std({ required_workflows: [{ ...std().required_workflows[0], pin: null }] });
-    await enforceStandards(kit2, 'pulseengine', REPO_CONFIG.branch_protection.default, snap, unpinned, { readTemplate });
-    expect(kit2.calls.some((c) => c[0].startsWith('POST /repos/{owner}/{repo}/pulls'))).toBe(false);
+    const { evaluation, actions } = await enforceStandards(kit, 'pulseengine', REPO_CONFIG.branch_protection.default, snap, pinned);
+    // a fix before the stub step still lands
+    expect(actions).toContain('classic protection: enforce_admins on');
+    expect(actions.some((a) => a.includes('hostname-scan'))).toBe(false);
+    const routes = kit.calls.map((c) => c[0]);
+    expect(routes.some((r) => r.startsWith('PUT /repos/{owner}/{repo}/contents/'))).toBe(false);
+    expect(routes).not.toContain('POST /repos/{owner}/{repo}/git/refs');
+    expect(routes).not.toContain('POST /repos/{owner}/{repo}/pulls');
+    expect(evaluation.findings.find((x) => x.rule === 'hostname_scan')).toMatchObject({ drift: true, fix: 'owner' });
   });
 
   it('does nothing on unenforceable or fork repos', async () => {

@@ -32,7 +32,6 @@ import { analyzeGateSkips, remoteReusableCalls, PROBE_CONTRACT } from './gate-sk
 import fs from 'fs';
 import path from 'path';
 import { getLogger } from './logger.js';
-import { createConfigurationPR } from './github-api.js';
 import {
   ensureRepositoryRuleset,
   translateBranchProtectionToRuleset,
@@ -628,8 +627,10 @@ export function evaluateRepo(snap, std) {
     const required = st.allContexts.includes(wf.context);
     const pinned = SHA_RE.test(String(wf.pin || ''));
     f.push(finding(wf.name, 'stub present and required', `stub ${present ? 'present' : 'absent'}, ${required ? 'required' : 'not required'}`,
-      !present || !required, !present && !pinned ? 'blocked' : 'auto',
-      !present && !pinned ? `standards.required_workflows "${wf.name}".pin is unset (pin to a merged temper sha)` : ''));
+      !present || !required, present ? 'auto' : (pinned ? 'owner' : 'blocked'),
+      present ? ''
+        : pinned ? `the temper App cannot write .github/workflows; the owner pushes a prepared stub branch (owner, 2026-12-03)`
+          : `standards.required_workflows "${wf.name}".pin is unset (pin to a merged temper sha)`));
   }
 
   // A skipped required check passes: the filters in front of it must fail
@@ -740,7 +741,7 @@ export function renderWorkflowTemplate(text, { pin, defaultBranch }) {
  *
  * @returns {Promise<string[]>} human-readable list of actions taken
  */
-export async function enforceStandards(octokit, owner, protectionConfig, snap, std, { readTemplate } = {}) {
+export async function enforceStandards(octokit, owner, protectionConfig, snap, std) {
   const evaluation = evaluateRepo(snap, std);
   const st = evaluation.state;
   const repo = st.name;
@@ -805,15 +806,13 @@ export async function enforceStandards(octokit, owner, protectionConfig, snap, s
     }
   }
 
+  // The stub is never written here: the temper App has no workflows
+  // permission (the owner keeps it off), so the write would be refused and
+  // abort the rest of the sync. A missing stub stays a reported finding
+  // (fix 'owner'); the owner pushes a prepared branch.
   for (const wf of std.required_workflows) {
     if (st.workflowFiles.includes(wf.path)) continue;
-    if (!SHA_RE.test(String(wf.pin || ''))) {
-      getLogger().info(`Skipping ${wf.name} stub for ${owner}/${repo}: pin unset`);
-      continue;
-    }
-    const content = renderWorkflowTemplate(readTemplate(wf.template), { pin: wf.pin, defaultBranch: branch });
-    await createConfigurationPR(octokit, owner, repo, wf.path, content, `ci: add ${wf.name} (temper standard)`);
-    done.push(`PR: add ${wf.path}`);
+    getLogger().info(`${wf.name} stub absent in ${owner}/${repo}: reported, not written (owner-pushed)`);
   }
 
   return { evaluation, actions: done };

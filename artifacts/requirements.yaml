@@ -1023,3 +1023,48 @@ artifacts:
     links:
       - type: derives-from
         target: SC-002
+
+  - id: REQ-063
+    type: requirement
+    title: temper SHALL NOT write a required-workflow stub during a sync; an absent stub SHALL be a reported finding for the owner
+    status: implemented
+    description: >
+      The owner, 2026-12-03 (relayed first-hand by pulseengine.eu): stub
+      workflow files reach repos as branches the owner pushes, and the temper
+      App gets no workflows permission. A sync that tried the write was
+      refused and, as the last standards step, aborted configureRepository
+      before labels, templates and dependabot. enforceStandards therefore
+      never creates a branch, file or PR for a required workflow. An absent
+      pinned stub stays the hostname_scan finding with drift and fix
+      'owner'; an unset pin stays 'blocked'; a present stub whose context is
+      not yet required stays 'auto' (temper adds the context).
+    fields:
+      priority: must
+      category: functional
+      effect: behaviour
+    links:
+      - type: derives-from
+        target: SC-002
+
+  - id: DD-011
+    type: design-decision
+    title: Stub workflows are owner-pushed branches; the App is never given workflows write
+    status: implemented
+    fields:
+      decision: >
+        enforceStandards logs an absent stub and moves on. The evaluation
+        marks it fix 'owner' with the note that the App cannot write
+        .github/workflows. A session prepares each stub as a signed commit on
+        a branch, the owner pushes it, and the session opens the PR.
+      rationale: >
+        workflows write would let the App push a workflow to any non-default
+        branch, where it runs at once with the repo's secrets on the
+        self-hosted runners; code-owner review only gates the default branch.
+        Reporting instead of writing keeps the rest of a sync working.
+      alternatives: >
+        Give the App workflows write (rejected by the owner); an org ruleset
+        requiring a central workflow (plan availability unconfirmed); keep
+        the write and let syncs abort (blocks labels, templates, dependabot).
+    links:
+      - type: satisfies
+        target: REQ-063
