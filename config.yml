@@ -182,8 +182,26 @@ standards:
     # Owner decision, applied 2026-12-02 ~07:55Z by pulseengine.eu (relayed):
     # one approving review, after an agent self-merged workflow changes with
     # no review. Enforced here so a sync does not write the org default 0 back.
+    # required_checks: owner decision 2026-12-02 ~21:10Z (relayed by
+    # pulseengine.eu) after zwinger#86 auto-merged with every check pending;
+    # zwinger main had never required one. The 11 run on every PR (checked on
+    # #85, #86 and #87; Kani split into two jobs at #85); release builds are
+    # path-filtered and the confined-runner controls never run on a PR, so
+    # both stay out. Same list as zwinger's .github/required-contexts.txt (#87).
     zwinger:
       required_approving_review_count: 1
+      required_checks:
+        - "Linux confinement (self-hosted x64)"
+        - "Linux confinement (hosted aarch64)"
+        - "macOS confinement (seatbelt)"
+        - "Rivet traceability"
+        - "Architecture model (spar)"
+        - "cargo mutants (parser + planner)"
+        - "Kani proofs"
+        - "Kani proofs (path ancestors)"
+        - "riscv64 (build, unit tests under qemu-user)"
+        - "Verus proofs"
+        - "Confinement controls (stand-in, unconfined)"
     # report_only: drift is reported, nothing is enforced, until the reason
     # is resolved and the line removed.
     pulseengine-layers:
@@ -308,6 +326,13 @@ report:
   # warte accepts it from v1.6.68 and rejects the whole report before that;
   # turn this on only once smithy confirms the hub runs 1.6.68.
   hostname_scan_check: false
+  # labels.synced: every label named in .github/dependabot.yml exists in the
+  # repo (owner, 2026-12-01). warte 1.6.60 accepts it (confirmed 2026-12-01).
+  labels_synced: true
+  # Create the missing dependabot.yml labels that temper manages (issue_labels
+  # and the dependabot labels, the set the org sync creates) after each sweep.
+  # Other missing labels are reported, never invented.
+  reconcile_labels: true
 
 # Shared README blocks (docs/readme-blocks.md). Off until smithy flips it in a
 # separate PR. With enabled: true, every report sweep runs the readme-blocks

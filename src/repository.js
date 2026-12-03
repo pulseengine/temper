@@ -126,7 +126,11 @@ async function configureRepository(
   try {
     getLogger().info(`Configuring repository: ${owner}/${repo} (skipBranchScopedWork=${skipBranchScopedWork})`);
 
-    const mergeSettings = getMergeSettings(repoInfo);
+    const mergeSettings = { ...getMergeSettings(repoInfo) };
+    // With standards on, enforceStandards sets auto-merge after the managed
+    // ruleset, and only where required checks exist; a blanket "on" here would
+    // auto-merge PRs before CI on a repo with none (zwinger#86).
+    if (config?.branch_protection && getStandards(config).enabled) delete mergeSettings.allow_auto_merge;
     await octokit.request('PATCH /repos/{owner}/{repo}', {
       owner,
       repo,

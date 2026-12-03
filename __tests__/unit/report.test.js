@@ -6,7 +6,7 @@ import { getStandards, evaluateRepo } from '../../src/standards.js';
 import { validateConfig } from '../../src/schema.js';
 import {
   validateReport, writeReport, repoEntry, reportIdent, buildReport, summarize, iso, MAX_REPOS, MAX_CHECKS, MAX_BYTES,
-  requiredContextsMirror
+  requiredContextsMirror, labelsSynced
 } from '../../src/report.js';
 import {
   countReview, reviewTotals, recordApiResponse, apiSnapshot, trackOctokit, setReviewStatsStore, _resetReportStats
@@ -469,6 +469,38 @@ describe('report sweep', () => {
     expect(reportSettings({}).requiredContextsMirror).toBe(false);
   });
 
+  it('labels on adds labels.synced per repo and collects fixes; off adds none', async () => {
+    const base = fakeOctokit({ good: compliantSnapshot('good'), bad: compliantSnapshot('bad') });
+    const DEP = 'version: 2\nupdates:\n  - package-ecosystem: npm\n    directory: /\n    labels: [dependencies]\n';
+    const octokit = {
+      ...base,
+      paginate: async (r, p) => (r === 'GET /repos/{owner}/{repo}/labels'
+        ? (p.repo === 'good' ? [{ name: 'dependencies' }] : [{ name: 'bug' }])
+        : base.paginate(r, p)),
+      request: async (r, p) => {
+        if (r === 'GET /repos/{owner}/{repo}/contents/{path}' && p.path === '.github/dependabot.yml') {
+          return { status: 200, data: { content: Buffer.from(DEP).toString('base64') } };
+        }
+        return base.request(r, p);
+      }
+    };
+    const fixes = [];
+    const on = await sweepOrg(octokit, 'pulseengine', std(), () => Date.parse(T), null, { labels: true, labelFixes: fixes });
+    const lc = Object.fromEntries(on.map((x) => [x.name, x.checks.find((c) => c.id === 'labels.synced')?.code]));
+    expect(lc).toEqual({ bad: 'missing', good: 'ok' });
+    expect(fixes).toEqual([{ repo: 'bad', missing: ['dependencies'] }]);
+    const fixesOnly = [];
+    const off = await sweepOrg(octokit, 'pulseengine', std(), () => Date.parse(T), null, { labelFixes: fixesOnly });
+    expect(off.flatMap((x) => x.checks).some((c) => c.id === 'labels.synced')).toBe(false);
+    expect(fixesOnly).toEqual([{ repo: 'bad', missing: ['dependencies'] }]);
+    expect(reportSettings({ report: { labels_synced: true, reconcile_labels: true } })).toMatchObject({ labelsSynced: true, reconcileLabels: true });
+    expect(reportSettings({})).toMatchObject({ labelsSynced: false, reconcileLabels: false });
+    // the schema names the offending key
+    for (const k of ['labels_synced', 'reconcile_labels']) {
+      expect(validateConfig({ ...REPO_CONFIG, report: { [k]: 'yes' } }).errors).toContain(`report.${k} must be a boolean`);
+    }
+  });
+
   it('concurrency on adds ci.concurrency per repo; off adds none', async () => {
     const base = fakeOctokit({ good: compliantSnapshot('good'), bad: compliantSnapshot('bad') });
     const files = {
@@ -619,6 +651,21 @@ describe('protection.required_contexts_mirror', () => {
     const undecided = new Set(['error_api', 'error_permission']);
     r.repos[0].checks = ['ok', 'not_applicable', 'pr_not_cancelled', 'main_cancellable', 'release_cancellable', 'error_parse', 'error_api', 'error_permission']
       .map((c) => ({ id: 'ci.concurrency', ok: c === 'ok' || c === 'not_applicable' ? true : undecided.has(c) ? null : false, severity: 'medium', code: c }));
+    expect(validateReport(r)).toBeNull();
+  });
+  it('every labels.synced code labelsSynced emits validates in a report', () => {
+    const DEP = 'version: 2\nupdates:\n  - package-ecosystem: npm\n    directory: /\n    labels: [dependencies]\n';
+    const cases = [
+      [{ status: 200, text: DEP }, { status: 200, names: ['dependencies'] }],
+      [{ status: 200, text: DEP }, { status: 200, names: [] }],
+      [{ status: 404, text: null }, null],
+      [{ status: 200, text: '[' }, null],
+      [{ status: 500, text: null }, null],
+      [{ status: 403, text: null }, null]
+    ];
+    const r = warteSample();
+    r.repos[0].checks = cases.map(([f, l]) => labelsSynced({ dependabotFile: f, repoLabels: l }).check);
+    expect(r.repos[0].checks.map((c) => c.code)).toEqual(['ok', 'missing', 'not_applicable', 'unknown', 'error_api', 'error_permission']);
     expect(validateReport(r)).toBeNull();
   });
 });
