@@ -145,6 +145,14 @@ standards:
       required_checks: [test, lint, rivet, hostname-scan, gate-probe, triage, review-bench, ci]
     .github:
       required_checks: [ci, lint, test]
+    # Owner, 2026-12-03: "Make macOS advisory". GitHub's hosted arm64 pool
+    # cancels "bazel test (macos-latest)" before it starts, and an Intel
+    # runner can't stand in (ordeal >= 0.38 ships no x86_64-apple-darwin, and
+    # rules_ordeal refuses it). The job keeps running, unrequired.
+    # hostname-scan is added on its own once the stub is on main
+    # (required_workflows). Re-require macOS when the pool recovers (temper#158).
+    rules_ordeal:
+      required_checks: ["bazel test (ubuntu-24.04)"]
     # jig's verdict needs rivet, lint, test and the baseline and fails closed;
     # guard is the baseline's own check (jig main run 44883260023, 4a22275).
     jig:
