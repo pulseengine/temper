@@ -467,6 +467,20 @@ describe('managed and tag rulesets', () => {
     expect(runsOn).toBe("${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('[\"self-hosted\",\"linux\",\"x64\",\"light\"]') || 'ubuntu-24.04' }}");
     expect(runsOn).not.toMatch(/head\.repo\.fork/);
   });
+
+  it('the stub template fails on an empty denylist wherever secrets are available', () => {
+    const text = fs.readFileSync(path.join(__dirname, '..', '..', 'templates', 'workflows', 'hostname-scan.yml'), 'utf8');
+    const steps = yaml.load(text).jobs['hostname-scan'].steps;
+    const gate = steps.findIndex((s) => s.name === 'Denylist present');
+    const scan = steps.findIndex((s) => String(s.uses || '').includes('/hostname-scan@'));
+    expect(gate).toBeGreaterThanOrEqual(0);
+    expect(gate).toBeLessThan(scan);
+    expect(steps[gate].env.DENYLIST).toBe('${{ secrets.HOSTNAME_SCAN_DENYLIST }}');
+    expect(steps[gate].run).toMatch(/exit 1/);
+    // skipped only where GitHub withholds secrets: fork PRs and Dependabot
+    expect(steps[gate].if).toBe("github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)");
+    expect(steps[scan].with.denylist).toBe('${{ secrets.HOSTNAME_SCAN_DENYLIST }}');
+  });
 });
 
 function recordingOctokit(existingRulesets = []) {
