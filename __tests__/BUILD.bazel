@@ -64,6 +64,7 @@ jest_bin.jest_test(
         "//src:lib",
         "//:jest_config",
         "//:config_yml",
+        "//:workflow_templates",
         "//:node_modules/jest",
         "//:node_modules/@babel/core",
         "//:node_modules/@babel/preset-env",
