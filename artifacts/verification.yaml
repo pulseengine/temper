@@ -600,3 +600,30 @@ artifacts:
     links:
       - type: verifies
         target: REQ-061
+
+  - id: VER-055
+    type: verification
+    title: Auto-apply writes only on listed repos, only after a written report, and never opens stub PRs
+    status: implemented
+    description: >
+      __tests__/unit/auto-apply.test.js: config.yml ships it off with an empty
+      list and that applies nothing; a list with enabled false applies nothing;
+      only listed repos are enforced, with required_workflows empty; a listed
+      repo the sweep did not report on is skipped without a read; an
+      unreadable or failing repo does not stop the rest; standards off applies
+      nothing; the schema wants an object, a boolean and distinct repo names.
+      __tests__/unit/report.test.js "run() with auto_apply": a real
+      enforceStandards writes on the listed repo, never on an unlisted repo
+      with the same drift, and never before the report file exists; the list
+      off writes nothing; a sweep that wrote no report writes nothing. Mutants
+      (list ignored, enabled ignored, stubs kept, unswept not skipped, failure
+      stops the loop, standards off ignored, unreadable repo enforced, applied
+      without or before a written report, run dropping results) each fail at
+      least one test.
+    fields:
+      method: automated-test
+      test-name: "auto-apply after a report sweep"
+      test-location: __tests__/unit/auto-apply.test.js
+    links:
+      - type: verifies
+        target: REQ-062

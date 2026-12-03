@@ -952,3 +952,51 @@ artifacts:
     links:
       - type: derives-from
         target: SC-002
+
+  - id: REQ-062
+    type: requirement
+    title: temper SHALL apply the standards' auto fixes after each report sweep only on the repos the owner listed in report.auto_apply.repos
+    status: implemented
+    description: >
+      Owner, 2026-12-02 (step 0, option ii): the report sweep runs every 12 h
+      but is read-only, so drift waits for a manual sync. With
+      report.auto_apply.enabled, after a sweep that wrote a report, temper runs
+      the sync's enforceStandards on each listed repo the sweep reported on,
+      re-reading its state first. Required-workflow stub PRs are not opened
+      (they roll out by sync, pilot first). A listed repo outside the sweep is
+      skipped without a read; a failing repo is logged and the rest still run;
+      no report written means nothing applied. Held, fork, archived and
+      unenforceable repos get no writes. Ships off with an empty list; the list
+      grows batch by batch, each batch on the owner's go.
+    fields:
+      priority: should
+      category: functional
+      effect: behaviour
+    links:
+      - type: derives-from
+        target: SC-002
+
+  - id: DD-010
+    type: design-decision
+    title: Auto-apply is an explicit allowlist in config.yml, run after the report is written, with stubs excluded
+    status: implemented
+    fields:
+      decision: >
+        report.auto_apply {enabled, repos} in config.yml; createReportSweep's
+        run() calls autoApply (src/auto-apply.js) only when writeReport
+        succeeded, passing the swept repo names; autoApply runs
+        enforceStandards with required_workflows emptied.
+      rationale: >
+        A config list changes only through a reviewed temper PR and a smithy
+        deploy, so each batch is the owner's go by construction. Applying after
+        the report keeps the report a read of the state before temper wrote,
+        and a failed sweep never leads to writes. Excluding stubs keeps the
+        hostname_scan rollout on its own pilot-then-batches track.
+      alternatives: >
+        Apply to every repo (option iii, rejected by the owner); a label or a
+        file in each repo opting in (a repo session could opt itself in without
+        the owner); applying during the sweep (the report would mix before and
+        after states).
+    links:
+      - type: satisfies
+        target: REQ-062

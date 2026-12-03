@@ -17,6 +17,7 @@ import { fetchSnapshot, evaluateRepo, getStandards } from './standards.js';
 import { selectSyncTargets } from './organization.js';
 import { buildReport, repoEntry, writeReport, iso, MAX_REPOS, CHECK_IDS, requiredContextsMirror } from './report.js';
 import { ciConcurrency } from './concurrency.js';
+import { autoApply } from './auto-apply.js';
 import { trackOctokit, apiSnapshot, reviewTotals } from './report-stats.js';
 import {
   readmeBlocksSettings, loadModule, evaluateReadme, readmeCheck, writeSyncPr, TEMPLATES_DIR
@@ -207,6 +208,12 @@ export function createReportSweep({ octokitFactory, org, taskStore, stateStore, 
       if (readme) await syncReadmes(octokit, org, readme.syncs, readme.repos);
       if (res.written) getLogger().info({ path: settings.path, bytes: res.bytes, repos: repos.length }, 'report: written');
       else getLogger().error({ error: res.error }, 'report: not written; previous report kept');
+      // Auto fixes on the owner-approved list only, and only after a report
+      // was written (src/auto-apply.js).
+      if (res.written) {
+        const applied = await autoApply(octokit, org, repos.map((r) => r.name), config);
+        if (applied.length) res.applied = applied;
+      }
       return res;
     } catch (err) {
       getLogger().error({ err: err.message }, 'report: sweep failed; previous report kept');
