@@ -302,6 +302,11 @@ export function actionsPrApproval(orgSnap, model) {
 export function bypassActors(snap, model, applyingIds) {
   const list = snap.rulesets;
   if (!list || list.status !== 200) return { code: errorCode(list?.status), findings: [] };
+  // Which rulesets apply to the default branch comes from the branch-rules
+  // read: unread or possibly truncated (one page of 100) is never "none apply".
+  const br = snap.branchRules;
+  if (br && br.status !== 200) return { code: errorCode(br.status), findings: [] };
+  if (br && Array.isArray(br.body) && br.body.length >= 100) return { code: 'error_api', findings: [] };
   const items = list.items || [];
   const unread = items.find((r) => r._fetch_status !== undefined || !Array.isArray(r.bypass_actors));
   if (unread) return { code: errorCode(unread._fetch_status ?? 403), findings: [] };

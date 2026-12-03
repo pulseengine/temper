@@ -145,6 +145,14 @@ describe('protection.bypass_actors', () => {
     expect(bypassActors(snap([rs(1, 'main', undefined)]), null, new Set([1])).code).toBe('error_permission');
     expect(bypassActors(snap(null, 403), null, new Set()).code).toBe('error_permission');
   });
+
+  it('an unread or possibly truncated branch-rules read is an error, not "no ruleset applies"', () => {
+    const bad = [rs(1, 'main', [{ actor_type: 'Integration', actor_id: 9, bypass_mode: 'always' }])];
+    expect(bypassActors({ ...snap(bad), branchRules: { status: 403 } }, null, new Set()).code).toBe('error_permission');
+    expect(bypassActors({ ...snap(bad), branchRules: { status: 500 } }, null, new Set()).code).toBe('error_api');
+    const full = Array.from({ length: 100 }, () => ({ type: 'deletion', ruleset_id: 2 }));
+    expect(bypassActors({ ...snap(bad), branchRules: { status: 200, body: full } }, null, new Set([2])).code).toBe('error_api');
+  });
 });
 
 describe('org checks in the report', () => {
