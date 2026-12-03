@@ -881,6 +881,27 @@ artifacts:
     links:
       - type: derives-from
         target: SC-002
+  - id: REQ-057
+    type: requirement
+    title: temper SHALL report whether every label named in a repo's dependabot.yml exists, and SHALL create the missing ones it manages
+    status: implemented
+    description: >
+      Owner, 2026-12-01 (relayed by pulseengine.eu): Dependabot complains when
+      a label named in dependabot.yml does not exist; scry and sieve lacked
+      "dependencies". Check labels.synced, severity low: ok, missing,
+      not_applicable without a dependabot.yml, unknown when it does not
+      parse, error_api / error_permission when the file or the labels cannot
+      be read (warte accepts the id and codes since before 1.6.53). After each
+      sweep, with report.reconcile_labels, temper creates the missing labels
+      in its own managed set (issue_labels and the dependabot labels the org
+      sync creates); any other missing label is reported, never invented.
+    fields:
+      priority: should
+      category: functional
+      effect: behaviour
+    links:
+      - type: derives-from
+        target: SC-007
 
   - id: REQ-059
     type: requirement
@@ -926,6 +947,56 @@ artifacts:
     links:
       - type: satisfies
         target: REQ-059
+
+  - id: REQ-060
+    type: requirement
+    title: temper SHALL never leave auto-merge on in a repo that requires no status check, and SHALL report it as drift
+    status: implemented
+    description: >
+      zwinger#86 auto-merged at 2026-12-02 20:29:07Z with every check pending:
+      zwinger required no status check, and with none, auto-merge merges a PR
+      before CI runs. The owner expects temper to close this fleet-wide
+      (2026-12-02 ~21:10Z, relayed by pulseengine.eu). The intended
+      allow_auto_merge is standards.merge.allow_auto_merge only when the repo
+      will have a required check after a sync (configured required_checks,
+      carried-over contexts or a required workflow), and false otherwise.
+      Auto-merge on while no required check binds admins is drift. The
+      report shows it as merge.auto_merge weaker_than_standard (an id and
+      code warte already accepts). A sync no longer sets auto-merge in the
+      blanket settings PATCH. enforceStandards sets it after writing the
+      managed ruleset, so it comes on only in the pass that writes the checks,
+      and it goes off where none exist. Forks and held repos are no longer
+      forced on.
+    fields:
+      priority: must
+      category: functional
+      effect: behaviour
+    links:
+      - type: derives-from
+        target: SC-003
+
+  - id: DD-009
+    type: design-decision
+    title: Auto-merge follows the required checks; a repo without them gets auto-merge off, not a refused sync
+    status: implemented
+    fields:
+      decision: >
+        intendedAutoMerge(state, std) is standards.merge.allow_auto_merge and
+        a non-empty intendedContexts. enforceStandards writes it after the
+        managed ruleset; configureRepository drops allow_auto_merge from its
+        settings PATCH when standards are enabled.
+      rationale: >
+        Turning auto-merge off closes the hazard and keeps the rest of a sync
+        (signatures, labels, merge methods) working. It comes back on by
+        itself once standards.repos.<repo>.required_checks is configured and
+        synced.
+      alternatives: >
+        Refuse the whole sync for such a repo (blocks the other fixes too);
+        report only (leaves the hazard open until someone acts); a new warte
+        check id (merge.auto_merge already carries the meaning).
+    links:
+      - type: satisfies
+        target: REQ-060
 
   - id: REQ-061
     type: requirement

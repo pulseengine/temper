@@ -13,6 +13,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { deriveState } from './standards.js';
 import { parseRequiredContexts } from './required-contexts.js';
+import { loadYaml } from './yaml.js';
 
 export const SCHEMA = 'temper-report.v1';
 export const MAX_BYTES = 1 << 20;
@@ -292,4 +293,48 @@ export function requiredContextsMirror(snap) {
     : fileOnly.length ? 'drift_file_only'
       : protectionOnly.length ? 'drift_protection_only' : 'ok';
   return { check: check(id, 'medium', code), fileOnly, protectionOnly };
+}
+
+/**
+ * labels.synced: every label named in .github/dependabot.yml exists in the
+ * repo (Dependabot fails to apply a label that does not exist). Returns null
+ * when the snapshot predates the read. Missing names are for temper's log
+ * and for the label reconcile, never for the report.
+ * @returns {{check: object, missing: string[]}|null}
+ */
+// Bounds for labelsSynced: far above any real dependabot.yml (GitHub allows
+// 200 update entries per file).
+const MAX_DEPENDABOT_UPDATES = 200;
+const MAX_DEPENDABOT_LABELS = 50;
+
+export function labelsSynced(snap) {
+  const file = snap.dependabotFile;
+  if (!file) return null;
+  const id = 'labels.synced';
+  const out = (code, missing = []) => ({ check: check(id, 'low', code), missing });
+  if (file.status === 404) return out('not_applicable');
+  if (file.status !== 200) return out(errorCode(file.status));
+  let doc;
+  try {
+    doc = loadYaml(file.text);
+  } catch {
+    return out('unknown');
+  }
+  // The file is repo-controlled: YAML aliases can repeat one list many times,
+  // so walk a bounded number of entries and labels into a Set.
+  const set = new Set();
+  const updates = Array.isArray(doc?.updates) ? doc.updates.slice(0, MAX_DEPENDABOT_UPDATES) : [];
+  for (const u of updates) {
+    for (const l of Array.isArray(u?.labels) ? u.labels.slice(0, MAX_DEPENDABOT_LABELS) : []) {
+      if (typeof l === 'string') set.add(l);
+    }
+  }
+  const named = [...set];
+  if (!named.length) return out('ok');
+  const labels = snap.repoLabels;
+  if (!labels || labels.status !== 200) return out(errorCode(labels?.status));
+  // GitHub label names are case-insensitive.
+  const have = new Set(labels.names.map((n) => n.toLowerCase()));
+  const missing = named.filter((n) => !have.has(n.toLowerCase())).sort();
+  return out(missing.length ? 'missing' : 'ok', missing);
 }

@@ -50,11 +50,17 @@ describe('planOrg (dry-run)', () => {
     const rulesets = bare.writes.filter((w) => w.url === '/repos/o/bare/rulesets').map((w) => w.body.name);
     expect(rulesets).toEqual(['temper-default-branch-protection', 'tag-v-protection']);
     expect(bare.findings.find((f) => f.rule === 'required_checks')).toMatchObject({ drift: true, fix: 'owner' });
+    // No required check: the settings PATCH leaves auto-merge alone, and the
+    // standards pass turns it off (zwinger#86, 2026-12-02).
+    const autoWrites = bare.writes.filter((w) => w.method === 'PATCH' && w.url === '/repos/o/bare' && 'allow_auto_merge' in w.body);
+    expect(autoWrites.map((w) => w.body)).toEqual([{ allow_auto_merge: false }]);
 
     const fork = plan.results.find((r) => r.repo === 'up');
     expect(fork.scope).toBe('fork');
     // Forks: merge settings / labels only, never a branch or tag ruleset.
     expect(fork.writes.filter((w) => w.url.includes('/rulesets') || w.url.includes('/protection'))).toEqual([]);
+    // ...and a sync no longer forces auto-merge on there.
+    expect(fork.writes.some((w) => w.method === 'PATCH' && 'allow_auto_merge' in (w.body || {}))).toBe(false);
 
     const text = renderPlan(plan.results);
     expect(text).toMatch(/## bare — enforced, DRIFT/);

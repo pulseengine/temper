@@ -554,6 +554,27 @@ artifacts:
     links:
       - type: verifies
         target: REQ-056
+  - id: VER-050
+    type: verification
+    title: labels.synced emits each code with a negative control, and the reconcile creates only managed labels
+    status: implemented
+    description: >
+      __tests__/unit/labels-synced.test.js: ok, missing (names for the log),
+      case-insensitive match (negative control), not_applicable, ok without
+      labels named, unknown on a parse error, error_* on an unread file or
+      label list; the reconcile creates only managed labels, writes nothing
+      when none is missing (negative control) and isolates a failing repo.
+      __tests__/unit/report.test.js: every emitted code validates against the
+      warte rules; the sweep adds the check only with labels on and collects
+      fixes either way. Mutations (case-sensitive match, creating unmanaged
+      labels, unread labels as ok) each fail a case.
+    fields:
+      method: automated-test
+      test-name: "labels.synced"
+      test-location: __tests__/unit/labels-synced.test.js
+    links:
+      - type: verifies
+        target: REQ-057
 
   - id: VER-052
     type: verification
@@ -575,6 +596,32 @@ artifacts:
     links:
       - type: verifies
         target: REQ-059
+
+  - id: VER-053
+    type: verification
+    title: Auto-merge with 0 required checks is drift and a sync turns it off; checks are written before auto-merge comes on
+    status: implemented
+    description: >
+      __tests__/unit/standards.test.js "auto-merge never on with 0 required
+      checks": a repo with binding checks and auto-merge on is no drift
+      (positive control); auto-merge on with no check required or intended is
+      drift (intended false, fix auto); off on such a repo is not drift;
+      configured but unwritten checks leave intended true and the current
+      state drift. enforceStandards writes allow_auto_merge false on a repo
+      without checks, writes the ruleset before auto-merge true where checks
+      are configured, and writes nothing when it already matches.
+      __tests__/integration/plan.test.js: the dry-run plan of a bare repo
+      carries exactly one auto-merge write, {allow_auto_merge: false}, and a
+      fork none. Mutants (unguarded clause dropped, intended ignoring checks,
+      blanket PATCH keeping auto-merge, enforce write dropped, unguarded
+      always false) each fail 1 to 4 tests.
+    fields:
+      method: automated-test
+      test-name: "auto-merge never on with 0 required checks"
+      test-location: __tests__/unit/standards.test.js
+    links:
+      - type: verifies
+        target: REQ-060
 
   - id: VER-054
     type: verification

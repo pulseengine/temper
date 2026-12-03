@@ -35,6 +35,7 @@ import { trackOctokit, setReviewStatsStore } from './report-stats.js';
 import { createReportSweep, reportSettings } from './report-sweep.js';
 import { provisionRepo, parseIssueFormBody, validateProvisionRequest } from './provisioning.js';
 import { evaluateHealth } from './health.js';
+import { dumpYaml } from './yaml.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -698,10 +699,9 @@ function registerApp(app, options = {}) {
             body: `No package ecosystems detected in ${owner}/${repo}. Nothing to generate.`
           });
         } else {
-          const yaml = (await import('js-yaml')).default;
           let body = `## Generated Dependabot Configuration for ${owner}/${repo}\n\n`;
           body += `${result.report}\n\n`;
-          body += '```yaml\n' + yaml.dump(result.config, { noRefs: true }) + '```\n\n';
+          body += '```yaml\n' + dumpYaml(result.config, { noRefs: true }) + '```\n\n';
           body += 'Applying configuration...';
 
           await issueOps.createComment(context.octokit,{

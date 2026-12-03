@@ -326,6 +326,13 @@ report:
   # warte accepts it from v1.6.68 and rejects the whole report before that;
   # turn this on only once smithy confirms the hub runs 1.6.68.
   hostname_scan_check: false
+  # labels.synced: every label named in .github/dependabot.yml exists in the
+  # repo (owner, 2026-12-01). warte 1.6.60 accepts it (confirmed 2026-12-01).
+  labels_synced: true
+  # Create the missing dependabot.yml labels that temper manages (issue_labels
+  # and the dependabot labels, the set the org sync creates) after each sweep.
+  # Other missing labels are reported, never invented.
+  reconcile_labels: true
   # Auto-apply (owner, 2026-12-02, option ii): after each sweep that wrote a
   # report, temper applies the standards' auto fixes to the repos listed here,
   # and only to them. The list grows batch by batch, each batch on the owner's

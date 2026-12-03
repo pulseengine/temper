@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import yaml from 'js-yaml';
+import * as yaml from 'js-yaml';
 import { autoApply, autoApplySettings } from '../../src/auto-apply.js';
 import { validateConfig } from '../../src/schema.js';
 
