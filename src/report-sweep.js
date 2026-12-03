@@ -11,11 +11,12 @@ import path from 'path';
 import crypto from 'crypto';
 import { execFileSync } from 'child_process';
 import { fileURLToPath } from 'url';
-import { getConfig } from './config.js';
+import { getConfig, getTargetIssueLabels } from './config.js';
+import { ensureLabelsExist } from './labels.js';
 import { getLogger } from './logger.js';
 import { fetchSnapshot, evaluateRepo, getStandards } from './standards.js';
 import { selectSyncTargets } from './organization.js';
-import { buildReport, repoEntry, writeReport, iso, MAX_REPOS, CHECK_IDS, requiredContextsMirror } from './report.js';
+import { buildReport, repoEntry, writeReport, iso, MAX_REPOS, CHECK_IDS, requiredContextsMirror, labelsSynced } from './report.js';
 import { ciConcurrency } from './concurrency.js';
 import { trackOctokit, apiSnapshot, reviewTotals } from './report-stats.js';
 import {
@@ -35,7 +36,9 @@ export function reportSettings(config = getConfig()) {
     intervalMs: (Number(r.sweep_interval_hours) > 0 ? Number(r.sweep_interval_hours) : 12) * HOUR,
     windowDays: Number(r.review_window_days) > 0 ? Math.floor(Number(r.review_window_days)) : 7,
     requiredContextsMirror: r.required_contexts_mirror === true,
-    ciConcurrency: r.ci_concurrency === true
+    ciConcurrency: r.ci_concurrency === true,
+    labelsSynced: r.labels_synced === true,
+    reconcileLabels: r.reconcile_labels === true
   };
 }
 
@@ -62,7 +65,7 @@ export function buildInfo(root = ROOT) {
  * One sweep. Throws if the repo list cannot be read; per-repo read failures
  * become error_* checks instead.
  */
-export async function sweepOrg(octokit, org, std, now = Date.now, readme = null, { mirror = false, concurrency = false } = {}) {
+export async function sweepOrg(octokit, org, std, now = Date.now, readme = null, { mirror = false, concurrency = false, labels = false, labelFixes = null } = {}) {
   const all = await octokit.paginate('GET /orgs/{org}/repos', { org, type: 'all', per_page: 100 });
   const targets = selectSyncTargets(all).sort((a, b) => a.name.localeCompare(b.name));
   const repos = [];
@@ -78,6 +81,16 @@ export async function sweepOrg(octokit, org, std, now = Date.now, readme = null,
       if (m.fileOnly.length || m.protectionOnly.length) {
         getLogger().warn({ repo: r.name, code: m.check.code, file_only: m.fileOnly, protection_only: m.protectionOnly },
           'required-contexts: file and protection differ');
+      }
+    }
+    // labels: labels.synced. labelFixes (an array) collects the missing
+    // dependabot.yml labels for reconcileDependabotLabels after the sweep.
+    const l = (labels || labelFixes) && snap.repo?.status === 200 ? labelsSynced(snap) : null;
+    if (l) {
+      if (labels) entry.checks.push(l.check);
+      if (l.missing.length) {
+        getLogger().warn({ repo: r.name, missing: l.missing }, 'labels: dependabot.yml names labels the repo lacks');
+        if (labelFixes) labelFixes.push({ repo: r.name, missing: l.missing });
       }
     }
     // concurrency: ci.concurrency (warte >= 1.6.60). Paths and the parse
@@ -114,6 +127,30 @@ export async function sweepOrg(octokit, org, std, now = Date.now, readme = null,
  * in readme_blocks.repos. Repos not listed get the report check only.
  * Per-repo failures are logged; they never fail the sweep.
  */
+/**
+ * Create the missing dependabot.yml labels that temper itself manages
+ * (config issue_labels and dependabot labels, the set the org sync creates).
+ * Any other missing label is left to the repo: reported, never invented.
+ * Per-repo failures are logged and do not stop the others.
+ */
+export async function reconcileDependabotLabels(octokit, org, fixes, managed = getTargetIssueLabels().map((t) => t.name)) {
+  const own = new Set(managed);
+  const results = [];
+  for (const f of fixes) {
+    const create = f.missing.filter((n) => own.has(n));
+    if (!create.length) continue;
+    try {
+      await ensureLabelsExist(octokit, org, f.repo, create);
+      getLogger().info({ repo: f.repo, created: create }, 'labels: created missing dependabot labels');
+      results.push({ repo: f.repo, created: create });
+    } catch (err) {
+      getLogger().error({ repo: f.repo, err: err.message }, 'labels: could not create dependabot labels');
+      results.push({ repo: f.repo, created: [], failed: true });
+    }
+  }
+  return results;
+}
+
 export async function syncReadmes(octokit, org, syncs, allowed) {
   const allow = new Set(allowed);
   const results = [];
@@ -181,8 +218,9 @@ export function createReportSweep({ octokitFactory, org, taskStore, stateStore, 
     try {
       const octokit = trackOctokit(await octokitFactory());
       const readme = readmeContext(config);
+      const labelFixes = settings.reconcileLabels ? [] : null;
       const repos = await sweepOrg(octokit, org, getStandards(config), clock, readme,
-        { mirror: settings.requiredContextsMirror, concurrency: settings.ciConcurrency });
+        { mirror: settings.requiredContextsMirror, concurrency: settings.ciConcurrency, labels: settings.labelsSynced, labelFixes });
       if (repos.length > MAX_REPOS) {
         getLogger().error({ repos: repos.length, max: MAX_REPOS }, 'report: too many repos; previous report kept');
         return { written: false, error: 'too many repos' };
@@ -202,6 +240,7 @@ export function createReportSweep({ octokitFactory, org, taskStore, stateStore, 
       });
       const res = writeReport(settings.path, report);
       if (readme) await syncReadmes(octokit, org, readme.syncs, readme.repos);
+      if (labelFixes?.length) await reconcileDependabotLabels(octokit, org, labelFixes);
       if (res.written) getLogger().info({ path: settings.path, bytes: res.bytes, repos: repos.length }, 'report: written');
       else getLogger().error({ error: res.error }, 'report: not written; previous report kept');
       return res;
