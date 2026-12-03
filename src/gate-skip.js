@@ -43,7 +43,7 @@
  * (.github/actions/gate-probe): source text cannot show it.
  */
 
-import yaml from 'js-yaml';
+import { loadYaml } from './yaml.js';
 
 export const PROBE_CONTRACT = '.github/gate-probe.json';
 
@@ -79,7 +79,7 @@ export function remoteReusableCalls(files, owner) {
   for (const f of files) {
     let doc;
     try {
-      doc = yaml.load(f.text);
+      doc = loadYaml(f.text);
     } catch {
       continue;
     }
@@ -144,7 +144,7 @@ function parseEach(files) {
   for (const f of files) {
     let doc;
     try {
-      doc = yaml.load(f.text);
+      doc = loadYaml(f.text);
     } catch {
       continue;
     }

@@ -1,5 +1,5 @@
 import { ciConcurrency, cancelsOn, evalCancel, workflowFindings } from '../../src/concurrency.js';
-import yaml from 'js-yaml';
+import * as yaml from 'js-yaml';
 
 const KAPSEL = "concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n";
 const JOBS = 'jobs:\n  build:\n    runs-on: ubuntu-24.04\n    steps: [{run: "true"}]\n';

@@ -21,7 +21,7 @@
  * "May be true": the expression is true for that event, or temper cannot
  * evaluate it (evalCancel handles event_name comparisons, &&, ||, !).
  */
-import yaml from 'js-yaml';
+import { loadYaml } from './yaml.js';
 import { triggers } from './gate-skip.js';
 
 const ID = 'ci.concurrency';
@@ -232,7 +232,7 @@ export function ciConcurrency(snap) {
   for (const f of texts) {
     let doc;
     try {
-      doc = yaml.load(f.text);
+      doc = loadYaml(f.text);
     } catch {
       doc = null;
     }
