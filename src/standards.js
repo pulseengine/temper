@@ -503,12 +503,22 @@ export function stubState(state, wf) {
   return text === renderWorkflowTemplate(template, { pin: wf.pin, defaultBranch: state.branch }) ? 'matches' : 'differs';
 }
 
+/**
+ * A required workflow's context is intended when its stub matches the
+ * template, or when the context is already required: a sync never removes
+ * it, even with a per-repo required_checks override and a stub that differs
+ * or could not be read.
+ */
+function stubIntended(state, wf) {
+  return state.allContexts.includes(wf.context) || stubState(state, wf) === 'matches';
+}
+
 /** The required-status-check contexts temper intends for a repo. */
 export function intendedContexts(state, std) {
   const override = std.repos?.[state.name]?.required_checks;
   const base = Array.isArray(override) ? override : state.allContexts;
   const wf = std.required_workflows
-    .filter((w) => stubState(state, w) === 'matches')
+    .filter((w) => stubIntended(state, w))
     .map((w) => w.context);
   return uniq([...base, ...wf]);
 }
@@ -739,7 +749,7 @@ export function intendedChecks(state, std) {
   const override = std.repos?.[state.name]?.required_checks;
   const named = new Set([
     ...(Array.isArray(override) ? override : []),
-    ...std.required_workflows.filter((w) => stubState(state, w) === 'matches').map((w) => w.context)
+    ...std.required_workflows.filter((w) => stubIntended(state, w)).map((w) => w.context)
   ]);
   return intendedContexts(state, std).map((context) => {
     const app = named.has(context) ? std.checks_app_id : state.contextApps?.get(context);

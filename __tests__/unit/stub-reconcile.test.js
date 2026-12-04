@@ -8,6 +8,7 @@ import {
   stubTaskKey,
   reconcileStub,
   StubRunPending,
+  StubReadRetry,
   STUB_RECONCILE_TASK
 } from '../../src/stub-reconcile.js';
 
@@ -75,22 +76,26 @@ describe('stubPushTarget: which pushes queue a reconcile', () => {
 });
 
 /** An octokit answering the three reads; each part can be overridden. */
-function kit({ commit, content = STUB_TEXT, runs } = {}) {
+const gone = () => Object.assign(new Error('nope'), { status: 404 });
+const down = () => Object.assign(new Error('bad gateway'), { status: 502 });
+
+function kit({ commit, content = STUB_TEXT, runs, fail } = {}) {
   const calls = [];
   return {
     calls,
     request: async (route, p) => {
       calls.push([route, p]);
+      if (fail && route.endsWith(fail)) throw down();
       if (route === 'GET /repos/{owner}/{repo}/commits/{ref}') {
-        if (commit === null) throw Object.assign(new Error('nope'), { status: 404 });
-        return { data: commit || { author: { login: 'avrabe' }, commit: { verification: { verified: true } } } };
+        if (commit === null) throw gone();
+        return { data: commit || { author: { login: 'avrabe' }, committer: { login: 'avrabe' }, commit: { verification: { verified: true } } } };
       }
       if (route === 'GET /repos/{owner}/{repo}/contents/{path}') {
-        if (content === null) throw Object.assign(new Error('nope'), { status: 404 });
+        if (content === null) throw gone();
         return { data: { content: Buffer.from(content).toString('base64') } };
       }
       if (route === 'GET /repos/{owner}/{repo}/commits/{ref}/check-runs') {
-        if (runs === null) throw Object.assign(new Error('nope'), { status: 403 });
+        if (runs === null) throw gone();
         return { data: { check_runs: runs || [{ name: 'hostname-scan', status: 'completed', conclusion: 'success' }] } };
       }
       throw new Error(`unexpected ${route}`);
@@ -112,7 +117,10 @@ describe('reconcileStub: the task applies the standard only to a verified, templ
     expect(d.applied).toEqual(['pulseengine/sieve']);
     // the file and the run are read at the head commit, the run by the stub's context
     expect(k.calls.find(([r]) => r.endsWith('/contents/{path}'))[1]).toMatchObject({ path: STUB, ref: HEAD });
-    expect(k.calls.find(([r]) => r.endsWith('/check-runs'))[1]).toMatchObject({ ref: HEAD, check_name: 'hostname-scan' });
+    expect(k.calls.find(([r]) => r.endsWith('/check-runs'))[1]).toMatchObject({ ref: HEAD, check_name: 'hostname-scan', app_id: 15368 });
+    // a merge GitHub made (web-flow) for an allowed author passes too
+    const merged = kit({ commit: { author: { login: 'avrabe' }, committer: { login: 'web-flow' }, commit: { verification: { verified: true } } } });
+    expect((await reconcileStub(merged, task, deps())).applied).toBe(true);
   });
 
   it('negative controls: each failed condition refuses and applies nothing', async () => {
@@ -120,14 +128,20 @@ describe('reconcileStub: the task applies the standard only to a verified, templ
       [kit(), { std: on({ stub_reconcile: false }) }, 'off'],
       [kit(), { allowedUsers: [] }, 'allowed_command_users is empty'],
       [kit({ commit: null }), {}, 'unreadable'],
-      [kit({ commit: { author: { login: 'avrabe' }, commit: { verification: { verified: false } } } }), {}, 'not verified'],
-      [kit({ commit: { author: { login: 'someone' }, commit: { verification: { verified: true } } } }), {}, 'not authored by an allowed user'],
-      [kit({ commit: { author: null, commit: { verification: { verified: true } } } }), {}, 'not authored by an allowed user'],
+      [kit({ commit: { author: { login: 'avrabe' }, committer: { login: 'avrabe' }, commit: { verification: { verified: false } } } }), {}, 'not verified'],
+      [kit({ commit: { author: { login: 'someone' }, committer: { login: 'someone' }, commit: { verification: { verified: true } } } }), {}, 'not committed by an allowed user'],
+      // an allowed author signed and committed by someone else: the author alone proves nothing
+      [kit({ commit: { author: { login: 'avrabe' }, committer: { login: 'someone' }, commit: { verification: { verified: true } } } }), {}, 'not committed by an allowed user'],
+      [kit({ commit: { author: { login: 'someone' }, committer: { login: 'web-flow' }, commit: { verification: { verified: true } } } }), {}, 'not committed by an allowed user'],
+      [kit({ commit: { author: null, committer: null, commit: { verification: { verified: true } } } }), {}, 'not committed by an allowed user'],
       [kit({ content: null }), {}, 'unreadable at the head'],
       [kit({ content: STUB_TEXT.replace('hostname-scan', 'hostname-skip') }), {}, 'differs from the template'],
       [kit({ runs: null }), {}, 'check runs for hostname-scan unreadable'],
       [kit({ runs: [{ name: 'hostname-scan', status: 'completed', conclusion: 'failure' }] }), {}, 'did not pass'],
-      [kit({ runs: [{ name: 'hostname-scan', status: 'completed', conclusion: 'skipped' }] }), {}, 'did not pass']
+      [kit({ runs: [{ name: 'hostname-scan', status: 'completed', conclusion: 'skipped' }] }), {}, 'did not pass'],
+      // a passing run next to a failing one of the same name does not pass
+      [kit({ runs: [{ name: 'hostname-scan', status: 'completed', conclusion: 'success' },
+        { name: 'hostname-scan', status: 'completed', conclusion: 'failure' }] }), {}, 'did not pass']
     ];
     for (const [k, o, why] of cases) {
       const d = deps(o);
@@ -141,9 +155,18 @@ describe('reconcileStub: the task applies the standard only to a verified, templ
   });
 
   it('a run not yet completed (or not yet created) is retried, not refused', async () => {
-    for (const runs of [[], [{ name: 'hostname-scan', status: 'in_progress', conclusion: null }]]) {
+    for (const runs of [[], [{ name: 'hostname-scan', status: 'in_progress', conclusion: null }],
+      [{ name: 'hostname-scan', status: 'completed', conclusion: 'cancelled' }]]) {
       const d = deps();
       await expect(reconcileStub(kit({ runs }), task, d)).rejects.toBeInstanceOf(StubRunPending);
+      expect(d.applied).toEqual([]);
+    }
+  });
+
+  it('a read that may succeed later (5xx, rate limit) is retried; a 404 refuses', async () => {
+    for (const fail of ['/commits/{ref}', '/contents/{path}', '/check-runs']) {
+      const d = deps();
+      await expect(reconcileStub(kit({ fail }), task, d)).rejects.toBeInstanceOf(StubReadRetry);
       expect(d.applied).toEqual([]);
     }
   });

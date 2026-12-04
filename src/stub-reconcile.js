@@ -10,13 +10,15 @@
  *                   branch of a repo temper governs, adding or modifying a
  *                   required workflow's path.
  *   reconcileStub   (scheduler task): every commit of that push touching the
- *                   path is verified and authored by an allowed user; the file
- *                   at the head equals the template rendered at the pin; the
- *                   stub's own check run on the head passed. Only then does it
- *                   run the standards enforcement (managed ruleset, never
+ *                   path is verified and committed by an allowed user (or
+ *                   merged by GitHub for an allowed author); the file at the
+ *                   head equals the template rendered at the pin; every run of
+ *                   the stub's check on the head passed. Only then does it run
+ *                   the standards enforcement (managed ruleset, never
  *                   templates, labels or file pushes).
  *
- * Anything unreadable refuses. A refused or missed repo stays visible in the
+ * A 404 or a failed condition refuses; a pending run or a read that may
+ * succeed later (5xx, rate limit) is retried. A refused or missed repo stays visible in the
  * report as drift, and /configure-repo stays the manual path.
  */
 
@@ -66,12 +68,31 @@ export function stubTaskKey(t) {
   return `${STUB_RECONCILE_TASK}:${t.owner}/${t.repo}@${t.sha}`;
 }
 
+/** Thrown on a read that may succeed later (5xx, rate limit); the task store retries. */
+export class StubReadRetry extends Error {}
+
+/** null on 404 (refuse); any other failure throws StubReadRetry. */
 async function read(octokit, route, params) {
   try {
     return (await octokit.request(route, params)).data;
-  } catch {
-    return null;
+  } catch (err) {
+    if (err?.status === 404) return null;
+    throw new StubReadRetry(`${route}: ${err?.status || 'error'}`);
   }
+}
+
+/**
+ * A verified commit whose committer is an allowed user, or GitHub's web-flow
+ * (a merge in the UI or the queue, which GitHub signs) for an allowed author.
+ * The committer is what the signature binds; the author alone can be set by
+ * anyone who signs with their own key.
+ */
+function allowedCommit(c, allowedUsers) {
+  if (c?.commit?.verification?.verified !== true) return 'not verified';
+  const committer = c.committer?.login;
+  if (allowedUsers.includes(committer)) return null;
+  if (committer === 'web-flow' && allowedUsers.includes(c.author?.login)) return null;
+  return 'not committed by an allowed user';
 }
 
 /**
@@ -94,8 +115,8 @@ export async function reconcileStub(octokit, task, { std, allowedUsers, applySta
   for (const id of commits) {
     const c = await read(octokit, 'GET /repos/{owner}/{repo}/commits/{ref}', { owner, repo, ref: id });
     if (!c) return refuse(`commit ${String(id).slice(0, 7)} unreadable`);
-    if (c.commit?.verification?.verified !== true) return refuse(`commit ${String(id).slice(0, 7)} not verified`);
-    if (!allowedUsers.includes(c.author?.login)) return refuse(`commit ${String(id).slice(0, 7)} not authored by an allowed user`);
+    const why = allowedCommit(c, allowedUsers);
+    if (why) return refuse(`commit ${String(id).slice(0, 7)} ${why}`);
   }
 
   for (const p of paths) {
@@ -112,15 +133,18 @@ export async function reconcileStub(octokit, task, { std, allowedUsers, applySta
     const stub = stubState(state, wf);
     if (stub !== 'matches') return refuse(`${p} ${stub === 'differs' ? 'differs from the template at the pin' : 'could not be compared'}`);
 
-    // The stub's own run on the head passed.
+    // The stub's own run on the head passed: runs of that name from the app
+    // the required check is bound to, every one of them a success.
     const runs = await read(octokit, 'GET /repos/{owner}/{repo}/commits/{ref}/check-runs',
-      { owner, repo, ref: sha, check_name: wf.context, filter: 'latest', per_page: 100 });
+      { owner, repo, ref: sha, check_name: wf.context, app_id: std.checks_app_id, filter: 'latest', per_page: 100 });
     if (!runs || !Array.isArray(runs.check_runs)) return refuse(`check runs for ${wf.context} unreadable`);
-    if (runs.check_runs.some((r) => r.status === 'completed' && r.conclusion === 'success')) continue;
-    if (runs.check_runs.length === 0 || runs.check_runs.some((r) => r.status !== 'completed')) {
-      throw new StubRunPending(`${wf.context} has not completed on ${sha.slice(0, 7)}`);
+    const list = runs.check_runs;
+    const failed = list.filter((r) => r.status === 'completed' && !['success', 'cancelled'].includes(r.conclusion));
+    if (failed.length > 0) return refuse(`${wf.context} did not pass on ${sha.slice(0, 7)}`);
+    // None yet, still running, or cancelled by a later push's run: retry.
+    if (list.length === 0 || list.some((r) => r.status !== 'completed' || r.conclusion !== 'success')) {
+      throw new StubRunPending(`${wf.context} has not passed yet on ${sha.slice(0, 7)}`);
     }
-    return refuse(`${wf.context} did not pass on ${sha.slice(0, 7)}`);
   }
 
   const res = await applyStandards(owner, repo);

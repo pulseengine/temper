@@ -1127,15 +1127,19 @@ artifacts:
       once a stub reaches a default branch. A stub is compared byte for
       byte with its template rendered at standards.required_workflows[].pin
       for the repo's default branch: only a matching stub adds its context
-      to the managed ruleset. A stub that differs is drift for the owner; a
-      stub whose text was not read is unknown (error_api), never ok. With
+      to the managed ruleset; an already required context is kept, also
+      with a per-repo required_checks override. A stub that differs is drift
+      for the owner; a stub whose text was not read is unknown (error_api),
+      never ok. With
       standards.stub_reconcile on, a non-forced push to the default branch
       that adds or modifies the stub queues one task per repo and head
       commit. The task applies the standards enforcement (never templates,
       labels or file pushes) only when every commit touching the stub is
-      verified and authored by a user in allowed_command_users, the stub
-      matches, and the stub's own check run on the head passed; a pending
-      run is retried for about 2 hours, anything else refuses.
+      verified and committed by a user in allowed_command_users (or merged
+      by GitHub for such an author), the stub matches, and every run of the
+      stub's check from the bound app on the head passed; a pending or
+      cancelled run and a read that may succeed later are retried, anything
+      else refuses.
     fields:
       priority: must
       category: functional

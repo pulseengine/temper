@@ -446,6 +446,19 @@ describe('evaluateRepo', () => {
     req.workflowTexts = other.workflowTexts;
     expect(intendedContexts(deriveState(req), std())).toContain('hostname-scan');
     expect(finding(req)).toMatchObject({ drift: true, fix: 'owner', actual: 'stub differs from the template at the pin, required' });
+    // ... also with a per-repo required_checks override (rules_ordeal's shape),
+    // where base contexts are not carried over: a differing or unread stub
+    // never drops an already required hostname-scan from the managed ruleset
+    const override = std({ repos: { good: { required_checks: ['build'] } } });
+    for (const texts of [other.workflowTexts, undefined]) {
+      const s = compliantSnapshot();
+      if (texts) s.workflowTexts = texts; else delete s.workflowTexts;
+      const st = deriveState(s);
+      expect(intendedContexts(st, override)).toEqual(['build', 'hostname-scan']);
+      expect(buildManagedRuleset(REPO_CONFIG.branch_protection.default, st, override).rules
+        .find((r) => r.type === 'required_status_checks').parameters.required_status_checks.map((c) => c.context))
+        .toEqual(['build', 'hostname-scan']);
+    }
   });
 
   it('merge-method drift is reported against config, not a hardcoded rebase-only ideal', () => {
