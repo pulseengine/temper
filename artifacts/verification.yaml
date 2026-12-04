@@ -691,3 +691,32 @@ artifacts:
     links:
       - type: verifies
         target: REQ-064
+
+  - id: VER-058
+    type: verification
+    title: Only a template-equal stub is intended, and the push-triggered reconcile applies the standard only to a verified, template-equal, green stub
+    status: implemented
+    description: >
+      __tests__/unit/standards.test.js: the rendered template is intended;
+      another file at the stub path, one extra byte, the template at
+      another pin or for another default branch are owner drift and not
+      intended; an unread stub is blocked and not intended; an already
+      required context is carried over. __tests__/unit/report.test.js: a
+      differing stub is weaker_than_standard, an unread one error_api.
+      __tests__/unit/stub-reconcile.test.js (6 tests): the payload gate
+      refuses a flag off, another ref, a forced or deleted push, no stub
+      change, an archived, fork or control-surface repo; the task refuses an
+      empty allowlist, an unreadable, unverified or foreign-authored commit,
+      a differing or unreadable stub, an unreadable, failed or skipped run,
+      and retries a run not yet completed. Negative control: removing each
+      of 7 conditions from src/stub-reconcile.js fails a test; making any
+      present stub intended fails standards.test.js. The stubs on
+      rules_ordeal main and on the rules_verus and warte stub branches match
+      the rendered template.
+    fields:
+      method: automated-test
+      test-name: "stubPushTarget"
+      test-location: __tests__/unit/stub-reconcile.test.js
+    links:
+      - type: verifies
+        target: REQ-065

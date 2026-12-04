@@ -2,7 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import * as yaml from 'js-yaml';
-import { getStandards, evaluateRepo } from '../../src/standards.js';
+import { getStandards, evaluateRepo, renderWorkflowTemplate } from '../../src/standards.js';
 import { validateConfig } from '../../src/schema.js';
 import {
   validateReport, writeReport, repoEntry, reportIdent, buildReport, summarize, iso, MAX_REPOS, MAX_CHECKS, MAX_BYTES,
@@ -51,7 +51,10 @@ function warteSample() {
 // hostname-scan stub producing the required `hostname-scan` check.
 const WORKFLOW_TEXTS = {
   '.github/workflows/ci.yml': 'on: [pull_request]\njobs:\n  build: { runs-on: x, steps: [{ run: make }] }\n',
-  '.github/workflows/hostname-scan.yml': 'on: [pull_request]\njobs:\n  hostname-scan: { runs-on: x, steps: [{ run: scan }] }\n'
+  // the template rendered at config.yml's pin, as the owner pushes it
+  '.github/workflows/hostname-scan.yml': renderWorkflowTemplate(
+    fs.readFileSync(path.join(__dirname, '..', '..', 'templates', 'workflows', 'hostname-scan.yml'), 'utf8'),
+    { pin: REPO_CONFIG.standards.required_workflows[0].pin, defaultBranch: 'main' })
 };
 
 function compliantSnapshot(name = 'good') {
@@ -86,7 +89,8 @@ function compliantSnapshot(name = 'good') {
     branchRules: ok(managed.rules.map((r) => ({ ...r, ruleset_id: 100, ruleset_source_type: 'Repository' }))),
     rulesets: { status: 200, items: [managed, ...tags] },
     workflows: ok([{ name: 'ci.yml', path: '.github/workflows/ci.yml' },
-      { name: 'hostname-scan.yml', path: '.github/workflows/hostname-scan.yml' }])
+      { name: 'hostname-scan.yml', path: '.github/workflows/hostname-scan.yml' }]),
+    workflowTexts: Object.entries(WORKFLOW_TEXTS).map(([p, text]) => ({ path: p, text }))
   };
 }
 
@@ -676,6 +680,7 @@ describe('workflow.hostname_scan (warte >= 1.6.68, behind report.hostname_scan_c
   const noStub = (name) => {
     const s = compliantSnapshot(name);
     s.workflows = ok([{ name: 'ci.yml', path: '.github/workflows/ci.yml' }]);
+    s.workflowTexts = s.workflowTexts.filter((t) => t.path !== '.github/workflows/hostname-scan.yml');
     return s;
   };
 
@@ -685,9 +690,24 @@ describe('workflow.hostname_scan (warte >= 1.6.68, behind report.hostname_scan_c
   });
 
   it('stub absent: missing on its own id, and standards.drift no longer reports it', () => {
-    const e = on(noStub('bare'));
+    // Not required either: a required context with no workflow producing it
+    // is a separate (gate-skip) finding in standards.drift.
+    const s = noStub('bare');
+    s.branchRules.body = s.branchRules.body.map((r) => (r.type === 'required_status_checks'
+      ? { ...r, parameters: { ...r.parameters, required_status_checks: [{ context: 'build' }] } } : r));
+    const e = on(s);
     expect(hs(e)).toEqual({ id: 'workflow.hostname_scan', ok: false, severity: 'high', code: 'missing' });
-    expect(byId(e)['standards.drift']).toBeUndefined();
+    expect(byId(e)['standards.drift'] ?? { ok: true, code: 'ok' }).toMatchObject({ ok: true, code: 'ok' });
+  });
+
+  it('stub at the path but not the template: weaker_than_standard; text unread: error_api, never ok', () => {
+    const other = compliantSnapshot('other');
+    other.workflowTexts = other.workflowTexts.map((t) => (t.path.endsWith('hostname-scan.yml')
+      ? { ...t, text: 'on: [pull_request]\njobs:\n  hostname-scan: { runs-on: x, steps: [{ run: "true" }] }\n' } : t));
+    expect(hs(on(other))).toEqual({ id: 'workflow.hostname_scan', ok: false, severity: 'high', code: 'weaker_than_standard' });
+    const unread = compliantSnapshot('unread');
+    unread.workflowTexts = unread.workflowTexts.filter((t) => !t.path.endsWith('hostname-scan.yml'));
+    expect(hs(on(unread))).toEqual({ id: 'workflow.hostname_scan', ok: null, severity: 'high', code: 'error_api' });
   });
 
   it('negative control, flag off: the same repo folds it into standards.drift and emits no new id', () => {

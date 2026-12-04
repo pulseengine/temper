@@ -79,9 +79,17 @@ function compliantSnapshot(name = 'good') {
     branchRules: ok(managed.rules.map((r) => ({ ...r, ruleset_id: 100, ruleset_source_type: 'Repository' }))),
     rulesets: { status: 200, items: [managed, ...tagRulesets()] },
     workflows: ok([{ name: 'ci.yml', path: '.github/workflows/ci.yml' },
-      { name: 'hostname-scan.yml', path: '.github/workflows/hostname-scan.yml' }])
+      { name: 'hostname-scan.yml', path: '.github/workflows/hostname-scan.yml' }]),
+    workflowTexts: [{ path: '.github/workflows/ci.yml', text: 'on: [pull_request]\n' },
+      { path: '.github/workflows/hostname-scan.yml', text: STUB_TEXT }]
   };
 }
+
+// The hostname-scan stub exactly as the owner pushes it: the template rendered
+// at config.yml's pin for a repo whose default branch is main.
+const STUB_TEXT = renderWorkflowTemplate(
+  fs.readFileSync(path.join(__dirname, '..', '..', 'templates', 'workflows', 'hostname-scan.yml'), 'utf8'),
+  { pin: REPO_CONFIG.standards.required_workflows[0].pin, defaultBranch: 'main' });
 
 const drifted = (ev) => ev.findings.filter((f) => f.drift).map((f) => f.rule).sort();
 
@@ -397,9 +405,47 @@ describe('evaluateRepo', () => {
     const f2 = evaluateRepo(snap, pinned).findings.find((x) => x.rule === 'hostname_scan');
     expect(f2).toMatchObject({ drift: true, fix: 'owner' });
     expect(f2.note).toMatch(/cannot write \.github\/workflows/);
-    // present but its context not required: temper adds the context itself
+    // present (the template at config.yml's pin) but its context not required:
+    // temper adds the context itself
     snap.workflows = ok([{ name: 'hostname-scan.yml', path: '.github/workflows/hostname-scan.yml' }]);
-    expect(evaluateRepo(snap, pinned).findings.find((x) => x.rule === 'hostname_scan').fix).toBe('auto');
+    expect(evaluateRepo(snap, std()).findings.find((x) => x.rule === 'hostname_scan').fix).toBe('auto');
+    expect(intendedContexts(deriveState(snap), std())).toContain('hostname-scan');
+  });
+
+  it('hostname-scan: only a stub equal to the template at the pin makes its context intended', () => {
+    const base = () => {
+      const snap = compliantSnapshot();
+      snap.branchRules.body[4].parameters.required_status_checks = [{ context: 'build' }];
+      return snap;
+    };
+    const finding = (snap, s = std()) => evaluateRepo(snap, s).findings.find((x) => x.rule === 'hostname_scan');
+    // positive control: the rendered template is intended and only needs requiring
+    expect(finding(base())).toMatchObject({ drift: true, fix: 'auto', actual: 'stub present, not required' });
+    // another file at the stub path: never made required, the owner replaces it
+    const other = base();
+    other.workflowTexts = [{ path: '.github/workflows/hostname-scan.yml',
+      text: 'on: [pull_request]\njobs:\n  hostname-scan: { runs-on: ubuntu-24.04, steps: [{ run: "true" }] }\n' }];
+    expect(finding(other)).toMatchObject({ drift: true, fix: 'owner' });
+    expect(intendedContexts(deriveState(other), std())).not.toContain('hostname-scan');
+    // one byte off is a different file
+    const edited = base();
+    edited.workflowTexts = [{ path: '.github/workflows/hostname-scan.yml', text: STUB_TEXT + ' ' }];
+    expect(finding(edited).fix).toBe('owner');
+    // the template at another pin, or for another default branch, differs too
+    expect(finding(base(), std({ required_workflows: [{ ...std().required_workflows[0], pin: 'b'.repeat(40) }] })).fix).toBe('owner');
+    const trunk = base();
+    trunk.repo.body.default_branch = 'trunk';
+    expect(finding(trunk).fix).toBe('owner');
+    // a stub whose text was not read is unknown: blocked, and never made required
+    const unread = base();
+    delete unread.workflowTexts;
+    expect(finding(unread)).toMatchObject({ drift: true, fix: 'blocked', unread: true });
+    expect(intendedContexts(deriveState(unread), std())).not.toContain('hostname-scan');
+    // an already required context is carried over, never removed, whatever the stub
+    const req = compliantSnapshot();
+    req.workflowTexts = other.workflowTexts;
+    expect(intendedContexts(deriveState(req), std())).toContain('hostname-scan');
+    expect(finding(req)).toMatchObject({ drift: true, fix: 'owner', actual: 'stub differs from the template at the pin, required' });
   });
 
   it('merge-method drift is reported against config, not a hardcoded rebase-only ideal', () => {
@@ -723,6 +769,7 @@ jobs:
     w('rulesets_list.json', ok(live.rulesets.items.map((r) => ({ id: r.id, name: r.name }))));
     for (const r of live.rulesets.items) w(`ruleset_${r.id}.json`, ok(r));
     w('workflows.json', live.workflows);
+    w('workflow_texts.json', live.workflowTexts);
     const fromDisk = loadSnapshotDir(repoDir);
     expect(evaluateRepo(fromDisk, std())).toEqual(evaluateRepo(live, std()));
     fs.rmSync(dir, { recursive: true, force: true });

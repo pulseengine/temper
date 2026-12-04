@@ -80,6 +80,11 @@ standards:
   # block syncing. With this false, forks get merge settings and labels only —
   # no branch or tag rulesets (existing ones are left as they are).
   include_forks: false
+  # Apply the standard to a repo once a verified push to its default branch adds
+  # a required workflow's stub equal to the template at the pin, after the
+  # stub's own run passed (stub-reconcile.js). Off until smithy turns it on
+  # after the deploy (owner, 2026-12-04); /configure-repo stays the manual path.
+  stub_reconcile: false
   required_signatures: true
   # enforce_admins on classic protection AND no bypass actors on any ruleset
   # that applies to the default branch.
