@@ -26,6 +26,9 @@ export function validateStandards(config = {}) {
   if (s.merge_queue?.repos !== undefined && !Array.isArray(s.merge_queue.repos)) {
     errors.push('standards.merge_queue.repos must be an array');
   }
+  if (s.stub_reconcile !== undefined && typeof s.stub_reconcile !== 'boolean') {
+    errors.push('standards.stub_reconcile must be a boolean');
+  }
   if (s.checks_app_id !== undefined && !(Number.isInteger(s.checks_app_id) && s.checks_app_id > 0)) {
     errors.push('standards.checks_app_id must be a positive integer (GitHub Actions is 15368)');
   }

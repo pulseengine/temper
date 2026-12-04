@@ -652,6 +652,18 @@ artifacts:
       - type: acts-on
         target: CP-PRS
 
+  - id: CA-019
+    type: control-action
+    title: Apply the standard to a repo after its default branch gains a required-workflow stub
+    status: draft
+    fields:
+      action: reconcile-on-stub
+    links:
+      - type: issued-by
+        target: CTRL-TEMPER
+      - type: acts-on
+        target: CP-REPOS
+
   # ── Security UCAs ───────────────────────────────────────────────────────
   - id: SU-001
     type: sec-uca

@@ -1116,3 +1116,65 @@ artifacts:
     links:
       - type: satisfies
         target: REQ-064
+
+  - id: REQ-065
+    type: requirement
+    title: temper SHALL make a required workflow's context intended only when the stub on the default branch equals the template at the pin, and SHALL apply the standard after a verified push adds that stub when standards.stub_reconcile is on
+    status: implemented
+    description: >
+      The owner, 2026-12-04 (first-hand via pulseengine.eu): the stub
+      rollout stays owner-driven, and temper applies the standard itself
+      once a stub reaches a default branch. A stub is compared byte for
+      byte with its template rendered at standards.required_workflows[].pin
+      for the repo's default branch: only a matching stub adds its context
+      to the managed ruleset; an already required context is kept, also
+      with a per-repo required_checks override. A stub that differs is drift
+      for the owner; a stub whose text was not read is unknown (error_api),
+      never ok. With
+      standards.stub_reconcile on, a non-forced push to the default branch
+      that adds or modifies the stub queues one task per repo and head
+      commit. The task applies the standards enforcement (never templates,
+      labels or file pushes) only when every commit touching the stub is
+      verified and committed by a user in allowed_command_users (or merged
+      by GitHub for such an author), the stub matches, and every run of the
+      stub's check from the bound app on the head passed; a pending or
+      cancelled run and a read that may succeed later are retried, anything
+      else refuses.
+    fields:
+      priority: must
+      category: functional
+      effect: behaviour
+    links:
+      - type: derives-from
+        target: SC-002
+      - type: derives-from
+        target: SC-004
+
+  - id: DD-013
+    type: design-decision
+    title: A stub counts only when it equals the rendered template; the push-triggered reconcile reuses the standards enforcement behind a scheduler task
+    status: implemented
+    fields:
+      decision: >
+        standards.stubState renders the template at the pin for the repo's
+        default branch and compares it with the stub text the snapshot
+        already reads. stub-reconcile.js decides from the push payload,
+        queues a task keyed by repo and head commit, and the task runs
+        repository.reconcileStandards (applyStandards alone) after its
+        checks; refusals complete the task and are logged.
+      rationale: >
+        Byte equality needs no parser and no list of allowed edits; a pin
+        bump turns old stubs into owner findings, which is the intended
+        signal to re-push. Reusing the enforcement keeps one definition of
+        the managed ruleset, so the reconcile writes what /configure-repo
+        writes. A scheduler task gives retry with backoff and the rate-limit
+        gate without new machinery.
+      alternatives: >
+        Accept any file at the stub path (the context would become required
+        whatever the file runs); run the full configureRepository on a push
+        (templates, labels and dependabot PRs on an event); give the App
+        workflows permission and write the stub (refused by the owner,
+        2026-12-03).
+    links:
+      - type: satisfies
+        target: REQ-065

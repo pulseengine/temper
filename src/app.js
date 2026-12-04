@@ -2,11 +2,13 @@ import path from 'path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'url';
 import { createDashboardHandler, DEPLOY_SHA } from './dashboard.js';
-import { getConfig, getControllerRepoConfig, getChatopsRepoConfig } from './config.js';
+import { getConfig, getControllerRepoConfig, getChatopsRepoConfig, isControlSurfaceRepo } from './config.js';
 import { getLogger, setLogger } from './logger.js';
 import { dependabotAutoMergeDecision } from './dependabot-update-type.js';
 import { DEFAULT_REVIEW_PATHS, hasRequiredChecks, listPullRequestFiles, reviewPathHits } from './auto-merge-paths.js';
-import { configureRepository } from './repository.js';
+import { configureRepository, reconcileStandards } from './repository.js';
+import { getStandards } from './standards.js';
+import { stubPushTarget, stubTaskKey, reconcileStub, STUB_RECONCILE_TASK, STUB_RECONCILE_ATTEMPTS } from './stub-reconcile.js';
 import {
   checkOrganizationMembership,
   synchronizeAllRepositories,
@@ -1174,13 +1176,34 @@ function registerApp(app, options = {}) {
     }
 
     const config = getConfig();
+
+    // A required workflow's stub reached a default branch: queue the checks
+    // and the standards enforcement (standards.stub_reconcile, off by default).
+    // Never in the way of the self-update below.
+    try {
+      const stub = stubPushTarget(context.payload, getStandards(config), { isControlSurface: isControlSurfaceRepo });
+      if (stub.target && _taskStore) {
+        _taskStore.enqueue(STUB_RECONCILE_TASK, stubTaskKey(stub.target), stub.target,
+          { maxAttempts: STUB_RECONCILE_ATTEMPTS });
+        getLogger().info({ repo: `${stub.target.owner}/${stub.target.repo}`, sha: stub.target.sha }, 'stub-reconcile: queued');
+      }
+    } catch (err) {
+      getLogger().error({ err: err.message }, 'stub-reconcile: could not queue');
+    }
+
     const selfUpdate = config?.self_update;
-    if (!selfUpdate?.enabled) return;
+    if (!selfUpdate?.enabled) {
+      if (deliveryId) markProcessed(deliveryId);
+      return;
+    }
 
     const { repository, ref } = context.payload;
     const expectedRef = `refs/heads/${selfUpdate.branch || 'main'}`;
 
-    if (repository.name !== selfUpdate.repo || ref !== expectedRef) return;
+    if (repository.name !== selfUpdate.repo || ref !== expectedRef) {
+      if (deliveryId) markProcessed(deliveryId);
+      return;
+    }
 
     getLogger().info(
       { repo: repository.name, ref },
@@ -1353,6 +1376,22 @@ function initScheduler(app) {
     if (!result.success) {
       throw new Error(result.error || 'reconcile-repo failed');
     }
+  });
+
+  _scheduler.registerHandler(STUB_RECONCILE_TASK, async (payload, { octokit: kit, logger }) => {
+    const config = getConfig();
+    const res = await reconcileStub(kit, payload, {
+      std: getStandards(config),
+      allowedUsers: config?.allowed_command_users || [],
+      applyStandards: async (owner, repo) => {
+        const repoData = await kit.request('GET /repos/{owner}/{repo}', { owner, repo });
+        return reconcileStandards(kit, repoData.data);
+      }
+    });
+    // A refusal completes the task: the report keeps showing the drift and
+    // /configure-repo stays the manual path. Only a pending run is retried.
+    logger.info({ repo: `${payload.owner}/${payload.repo}`, sha: payload.sha, applied: res.applied, actions: res.actions },
+      `stub-reconcile: ${res.applied ? 'applied' : `refused, ${res.reason}`}`);
   });
 
   _scheduler.registerHandler('provision-repo', async (payload, ctx) => {

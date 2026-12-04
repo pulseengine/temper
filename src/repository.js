@@ -218,6 +218,23 @@ async function configureRepository(
   }
 }
 
+/**
+ * The standards enforcement alone (managed ruleset, narrow classic-protection
+ * fixes, tag ruleset, auto-merge): no templates, labels, CODEOWNERS,
+ * dependabot or file pushes. Used by the stub reconcile (stub-reconcile.js).
+ */
+async function reconcileStandards(octokit, repoInfo) {
+  const config = getConfig();
+  const owner = repoInfo.owner.login;
+  const repo = repoInfo.name;
+  if (isControlSurfaceRepo(`${owner}/${repo}`)) return { skipped: 'control-surface', actions: [] };
+  const std = getStandards(config);
+  if (!config?.branch_protection || !std.enabled) return { skipped: 'standards off', actions: [] };
+  const protectionConfig = mergePullRequestRules(getBranchProtectionConfig(repoInfo) || {});
+  return applyStandards(octokit, owner, repo, getDefaultBranch(repoInfo), protectionConfig, std, { skipWorkflows: false });
+}
+
 export {
-  configureRepository
+  configureRepository,
+  reconcileStandards
 };

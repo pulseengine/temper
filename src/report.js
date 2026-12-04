@@ -145,8 +145,10 @@ export function repoEntry(snap, evaluation, checkedAt, { hostnameScan = false } 
   // not_applicable, and an unread workflows directory is never "missing".
   if (byId.has('workflow.hostname_scan')) {
     const ws = snap.workflows?.status;
+    // A stub whose text could not be compared with the template is unknown.
+    const unread = evaluation.findings.some((f) => f.rule === 'hostname_scan' && f.unread === true);
     const code = ws !== undefined && ws !== 200 && ws !== 404 ? errorCode(ws)
-      : declared ? 'not_applicable' : byId.get('workflow.hostname_scan').code;
+      : declared ? 'not_applicable' : unread ? 'error_api' : byId.get('workflow.hostname_scan').code;
     byId.set('workflow.hostname_scan', check('workflow.hostname_scan', 'high', code));
   }
   return { ...base, checks: [...byId.values()].sort((a, b) => CHECK_IDS.indexOf(a.id) - CHECK_IDS.indexOf(b.id)) };
