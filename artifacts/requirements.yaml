@@ -1047,6 +1047,28 @@ artifacts:
       - type: derives-from
         target: SC-002
 
+  - id: REQ-063
+    type: requirement
+    title: temper SHALL NOT write a required-workflow stub during a sync; an absent stub SHALL be a reported finding for the owner
+    status: implemented
+    description: >
+      The owner, 2026-12-03 (relayed first-hand by pulseengine.eu): stub
+      workflow files reach repos as branches the owner pushes, and the temper
+      App gets no workflows permission. A sync that tried the write was
+      refused and, as the last standards step, aborted configureRepository
+      before labels, templates and dependabot. enforceStandards therefore
+      never creates a branch, file or PR for a required workflow. An absent
+      pinned stub stays the hostname_scan finding with drift and fix
+      'owner'; an unset pin stays 'blocked'; a present stub whose context is
+      not yet required stays 'auto' (temper adds the context).
+    fields:
+      priority: must
+      category: functional
+      effect: behaviour
+    links:
+      - type: derives-from
+        target: SC-002
+
   - id: DD-010
     type: design-decision
     title: Auto-apply is an explicit allowlist in config.yml, run after the report is written, with stubs excluded
@@ -1071,3 +1093,136 @@ artifacts:
     links:
       - type: satisfies
         target: REQ-062
+
+  - id: DD-011
+    type: design-decision
+    title: Stub workflows are owner-pushed branches; the App is never given workflows write
+    status: implemented
+    fields:
+      decision: >
+        enforceStandards logs an absent stub and moves on. The evaluation
+        marks it fix 'owner' with the note that the App cannot write
+        .github/workflows. A session prepares each stub as a signed commit on
+        a branch, the owner pushes it, and the session opens the PR.
+      rationale: >
+        workflows write would let the App push a workflow to any non-default
+        branch, where it runs at once with the repo's secrets on the
+        self-hosted runners; code-owner review only gates the default branch.
+        Reporting instead of writing keeps the rest of a sync working.
+      alternatives: >
+        Give the App workflows write (rejected by the owner); an org ruleset
+        requiring a central workflow (plan availability unconfirmed); keep
+        the write and let syncs abort (blocks labels, templates, dependabot).
+    links:
+      - type: satisfies
+        target: REQ-063
+
+  - id: REQ-064
+    type: requirement
+    title: temper SHALL report org control-plane drift against smithy's model and the SC-SEC-022 floor, as protection.bypass_actors and three org_checks, each behind its own flag
+    status: implemented
+    description: >
+      The owner, 2026-12-03 (first-hand via pulseengine.eu and smithy):
+      smithy's private model is the record of the org control plane, and
+      only the four drift checks are built. org.secrets_visibility,
+      org.runner_groups and org.actions_pr_approval go in org_checks;
+      protection.bypass_actors per repo. A check is weaker_than_standard
+      when live and model differ in either direction, or when live or the
+      model is below the floor: a secret not limited to selected repos; a
+      runner group open to all repos, to public repos or to any workflow;
+      Actions allowed to approve pull requests; any actor other than the
+      admin role able to bypass a default-branch rule ("Mismatch and floor").
+      With no readable model only the floor applies. An unreadable part is
+      error_*, never ok. Names go to temper's log with the case that fired;
+      the report carries codes only.
+    fields:
+      priority: must
+      category: functional
+      effect: behaviour
+    links:
+      - type: derives-from
+        target: SC-009
+
+  - id: DD-012
+    type: design-decision
+    title: The org model is a strict, names-only file smithy deploys next to temper's config; a refused or missing model falls back to the floor
+    status: implemented
+    fields:
+      decision: >
+        smithy generates smithy-org-model.v1 (schema, secrets, runner_groups,
+        actions, apps, rulesets) from its full model and deploys it at
+        report.org_model_path. temper refuses unknown keys, duplicate names
+        and other schemas, then applies the floor alone.
+      rationale: >
+        The model lives in a private repo the temper token cannot read, and
+        values never leave smithy. Refusing instead of half-reading makes a
+        schema change visible; the floor keeps a missing file from turning
+        a security check green.
+      alternatives: >
+        temper fetches smithy's repo (needs a private-repo read); drift only,
+        without the floor (a model that records today's gaps would pass).
+    links:
+      - type: satisfies
+        target: REQ-064
+
+  - id: REQ-065
+    type: requirement
+    title: temper SHALL make a required workflow's context intended only when the stub on the default branch equals the template at the pin, and SHALL apply the standard after a verified push adds that stub when standards.stub_reconcile is on
+    status: implemented
+    description: >
+      The owner, 2026-12-04 (first-hand via pulseengine.eu): the stub
+      rollout stays owner-driven, and temper applies the standard itself
+      once a stub reaches a default branch. A stub is compared byte for
+      byte with its template rendered at standards.required_workflows[].pin
+      for the repo's default branch: only a matching stub adds its context
+      to the managed ruleset; an already required context is kept, also
+      with a per-repo required_checks override. A stub that differs is drift
+      for the owner; a stub whose text was not read is unknown (error_api),
+      never ok. With
+      standards.stub_reconcile on, a non-forced push to the default branch
+      that adds or modifies the stub queues one task per repo and head
+      commit. The task applies the standards enforcement (never templates,
+      labels or file pushes) only when every commit touching the stub is
+      verified and committed by a user in allowed_command_users (or merged
+      by GitHub for such an author), the stub matches, and every run of the
+      stub's check from the bound app on the head passed; a pending or
+      cancelled run and a read that may succeed later are retried, anything
+      else refuses.
+    fields:
+      priority: must
+      category: functional
+      effect: behaviour
+    links:
+      - type: derives-from
+        target: SC-002
+      - type: derives-from
+        target: SC-004
+
+  - id: DD-013
+    type: design-decision
+    title: A stub counts only when it equals the rendered template; the push-triggered reconcile reuses the standards enforcement behind a scheduler task
+    status: implemented
+    fields:
+      decision: >
+        standards.stubState renders the template at the pin for the repo's
+        default branch and compares it with the stub text the snapshot
+        already reads. stub-reconcile.js decides from the push payload,
+        queues a task keyed by repo and head commit, and the task runs
+        repository.reconcileStandards (applyStandards alone) after its
+        checks; refusals complete the task and are logged.
+      rationale: >
+        Byte equality needs no parser and no list of allowed edits; a pin
+        bump turns old stubs into owner findings, which is the intended
+        signal to re-push. Reusing the enforcement keeps one definition of
+        the managed ruleset, so the reconcile writes what /configure-repo
+        writes. A scheduler task gives retry with backoff and the rate-limit
+        gate without new machinery.
+      alternatives: >
+        Accept any file at the stub path (the context would become required
+        whatever the file runs); run the full configureRepository on a push
+        (templates, labels and dependabot PRs on an event); give the App
+        workflows permission and write the stub (refused by the owner,
+        2026-12-03).
+    links:
+      - type: satisfies
+        target: REQ-065

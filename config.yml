@@ -80,6 +80,11 @@ standards:
   # block syncing. With this false, forks get merge settings and labels only —
   # no branch or tag rulesets (existing ones are left as they are).
   include_forks: false
+  # Apply the standard to a repo once a verified push to its default branch adds
+  # a required workflow's stub equal to the template at the pin, after the
+  # stub's own run passed (stub-reconcile.js). Off until smithy turns it on
+  # after the deploy (owner, 2026-12-04); /configure-repo stays the manual path.
+  stub_reconcile: false
   required_signatures: true
   # enforce_admins on classic protection AND no bypass actors on any ruleset
   # that applies to the default branch.
@@ -131,8 +136,9 @@ standards:
       template: templates/workflows/hostname-scan.yml
       # Commit sha of pulseengine/temper that carries
       # .github/actions/hostname-scan (unchanged since #77). main 8b93a3e,
-      # whose main CI completed success. With a pin the plan lists each
-      # repo's stub PR; nothing opens until a sync runs.
+      # whose main CI completed success. temper never writes the stub (the
+      # App has no workflows permission, owner 2026-12-03): an absent stub is
+      # a finding for the owner, who pushes a prepared branch.
       pin: "8b93a3eb0b420630b5be75d853027cd396a2b3a8"
   # Per-repo required checks, where the repo requires none today. Names are
   # the check runs the repo's PR workflows actually report (verified on main
@@ -144,6 +150,14 @@ standards:
       required_checks: [test, lint, rivet, hostname-scan, gate-probe, triage, review-bench, ci]
     .github:
       required_checks: [ci, lint, test]
+    # Owner, 2026-12-03: "Make macOS advisory". GitHub's hosted arm64 pool
+    # cancels "bazel test (macos-latest)" before it starts, and an Intel
+    # runner can't stand in (ordeal >= 0.38 ships no x86_64-apple-darwin, and
+    # rules_ordeal refuses it). The job keeps running, unrequired.
+    # hostname-scan is added on its own once the stub is on main
+    # (required_workflows). Re-require macOS when the pool recovers (temper#158).
+    rules_ordeal:
+      required_checks: ["bazel test (ubuntu-24.04)"]
     # jig's verdict needs rivet, lint, test and the baseline and fails closed;
     # guard is the baseline's own check (jig main run 44883260023, 4a22275).
     jig:
@@ -326,6 +340,18 @@ report:
   # warte accepts it from v1.6.68 and rejects the whole report before that;
   # turn this on only once smithy confirms the hub runs 1.6.68.
   hostname_scan_check: false
+  # Org control-plane drift (owner, 2026-12-03; src/org-model.js). Each check
+  # is weaker_than_standard when the live org differs from smithy's model
+  # (smithy-org-model.v1 at org_model_path, deployed by smithy, never in this
+  # repo) or when the model or live state is below the SC-SEC-022 floor
+  # ("Mismatch and floor"). Without a model only the floor applies. warte
+  # accepts the ids from v1.6.70; turn each on only once the hub runs it.
+  # The org.* reads need the App's Organization administration, secrets and
+  # self-hosted runners read; until then they report error_permission.
+  protection_bypass_actors: false
+  org_secrets_visibility: false
+  org_runner_groups: false
+  org_actions_pr_approval: false
   # labels.synced: every label named in .github/dependabot.yml exists in the
   # repo (owner, 2026-12-01). warte 1.6.60 accepts it (confirmed 2026-12-01).
   labels_synced: true

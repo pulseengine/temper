@@ -674,3 +674,79 @@ artifacts:
     links:
       - type: verifies
         target: REQ-062
+
+  - id: VER-056
+    type: verification
+    title: enforceStandards never writes a stub; an absent pinned stub is an owner finding and the other fixes still land
+    status: implemented
+    description: >
+      __tests__/unit/standards.test.js "never writes the stub": with a pinned
+      absent stub and enforce_admins off, the enforce_admins fix lands while
+      no contents PUT, git ref POST or pulls POST is made and no action names
+      the stub; the hostname_scan finding has drift and fix 'owner'. "absent
+      stub with no pin is blocked": pinned absent is 'owner' with the
+      workflows note, unpinned is 'blocked', present but not required is
+      'auto'. Negative control: both tests fail against main c07e843's
+      standards.js (2 failed, 70 passed).
+    fields:
+      method: automated-test
+      test-name: "never writes the stub"
+      test-location: __tests__/unit/standards.test.js
+    links:
+      - type: verifies
+        target: REQ-063
+
+  - id: VER-057
+    type: verification
+    title: The org drift checks report mismatch and floor, never ok on an unread part, and stay out of repos[].checks
+    status: implemented
+    description: >
+      __tests__/unit/org-model.test.js (23 tests): the model parser refuses
+      unknown keys, other schemas, duplicates and bad enums; each org check
+      is ok on a match, weaker_than_standard on each kind of drift and on a
+      floor breach (including a model that records a wide secret), and
+      error_* when a read fails; protection.bypass_actors flags an App
+      bypassing the default branch but not a tag ruleset or the admin role;
+      with every flag off no org endpoint is read; validateReport refuses an
+      org.* id under repos[].checks. Negative control: with the four floor
+      checks disabled in src/org-model.js, 5 of 23 fail; an unread or
+      full branch-rules read is error_*, never "no ruleset applies".
+    fields:
+      method: automated-test
+      test-name: "org.secrets_visibility"
+      test-location: __tests__/unit/org-model.test.js
+    links:
+      - type: verifies
+        target: REQ-064
+
+  - id: VER-058
+    type: verification
+    title: Only a template-equal stub is intended, and the push-triggered reconcile applies the standard only to a verified, template-equal, green stub
+    status: implemented
+    description: >
+      __tests__/unit/standards.test.js: the rendered template is intended;
+      another file at the stub path, one extra byte, the template at
+      another pin or for another default branch are owner drift and not
+      intended; an unread stub is blocked and not intended; an already
+      required context is carried over, also under a required_checks
+      override. __tests__/unit/report.test.js: a
+      differing stub is weaker_than_standard, an unread one error_api.
+      __tests__/unit/stub-reconcile.test.js (7 tests): the payload gate
+      refuses a flag off, another ref, a forced or deleted push, no stub
+      change, an archived, fork or control-surface repo; the task refuses an
+      empty allowlist, an unreadable or unverified commit, one committed by
+      someone else (whatever its author), a differing or unreadable stub, a
+      failed or skipped run, a pass next to a failure; it retries a run not
+      yet completed or cancelled, and a 5xx read. Negative control: removing
+      each of 11 conditions from src/stub-reconcile.js fails a test; making
+      any present stub intended, or dropping the carry-over, fails
+      standards.test.js. The stubs on
+      rules_ordeal main and on the rules_verus and warte stub branches match
+      the rendered template.
+    fields:
+      method: automated-test
+      test-name: "stubPushTarget"
+      test-location: __tests__/unit/stub-reconcile.test.js
+    links:
+      - type: verifies
+        target: REQ-065

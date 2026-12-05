@@ -14,9 +14,10 @@ import { fileURLToPath } from 'url';
 import { getConfig, getTargetIssueLabels } from './config.js';
 import { ensureLabelsExist } from './labels.js';
 import { getLogger } from './logger.js';
-import { fetchSnapshot, evaluateRepo, getStandards } from './standards.js';
+import { fetchSnapshot, evaluateRepo, getStandards, deriveState } from './standards.js';
 import { selectSyncTargets } from './organization.js';
-import { buildReport, repoEntry, writeReport, iso, MAX_REPOS, CHECK_IDS, requiredContextsMirror, labelsSynced } from './report.js';
+import { buildReport, repoEntry, writeReport, iso, MAX_REPOS, CHECK_IDS, requiredContextsMirror, labelsSynced, check } from './report.js';
+import { loadOrgModel, fetchOrgSnapshot, secretsVisibility, runnerGroups, actionsPrApproval, bypassActors } from './org-model.js';
 import { ciConcurrency } from './concurrency.js';
 import { autoApply } from './auto-apply.js';
 import { trackOctokit, apiSnapshot, reviewTotals } from './report-stats.js';
@@ -40,7 +41,13 @@ export function reportSettings(config = getConfig()) {
     ciConcurrency: r.ci_concurrency === true,
     hostnameScan: r.hostname_scan_check === true,
     labelsSynced: r.labels_synced === true,
-    reconcileLabels: r.reconcile_labels === true
+    reconcileLabels: r.reconcile_labels === true,
+    // warte >= 1.6.70, one flag per id (owner, 2026-12-03: the four drift checks).
+    bypassActors: r.protection_bypass_actors === true,
+    orgSecrets: r.org_secrets_visibility === true,
+    orgRunnerGroups: r.org_runner_groups === true,
+    orgActionsPrApproval: r.org_actions_pr_approval === true,
+    orgModelPath: typeof r.org_model_path === 'string' ? r.org_model_path : null
   };
 }
 
@@ -67,7 +74,7 @@ export function buildInfo(root = ROOT) {
  * One sweep. Throws if the repo list cannot be read; per-repo read failures
  * become error_* checks instead.
  */
-export async function sweepOrg(octokit, org, std, now = Date.now, readme = null, { mirror = false, concurrency = false, hostnameScan = false, labels = false, labelFixes = null } = {}) {
+export async function sweepOrg(octokit, org, std, now = Date.now, readme = null, { mirror = false, concurrency = false, hostnameScan = false, labels = false, labelFixes = null, bypass = false, model = null } = {}) {
   const all = await octokit.paginate('GET /orgs/{org}/repos', { org, type: 'all', per_page: 100 });
   const targets = selectSyncTargets(all).sort((a, b) => a.name.localeCompare(b.name));
   const repos = [];
@@ -75,8 +82,17 @@ export async function sweepOrg(octokit, org, std, now = Date.now, readme = null,
     const snap = await fetchSnapshot(octokit, org, r.name);
     // hostnameScan: workflow.hostname_scan (warte >= 1.6.68) instead of
     // folding the stub finding into standards.drift.
-    const entry = repoEntry(snap, evaluateRepo(snap, std), iso(now()), { hostnameScan });
+    const evaluation = evaluateRepo(snap, std);
+    const entry = repoEntry(snap, evaluation, iso(now()), { hostnameScan });
     if (!entry) continue;
+    // bypass: protection.bypass_actors (warte >= 1.6.70), against the floor
+    // and the org model. Forks and unenforceable repos carry none.
+    if (bypass && snap.repo?.status === 200 && evaluation.scope !== 'fork' && evaluation.scope !== 'unenforceable') {
+      const applying = new Set(deriveState(snap).branchRulesets.map((rs) => rs.id));
+      const b = bypassActors(snap, model, applying);
+      entry.checks.push(check('protection.bypass_actors', 'critical', b.code));
+      logDrift('protection.bypass_actors', b, r.name);
+    }
     // mirror: protection.required_contexts_mirror (warte >= 1.6.56). The
     // context names go to the log only, never into the report.
     const m = mirror && snap.repo?.status === 200 ? requiredContextsMirror(snap) : null;
@@ -124,6 +140,30 @@ export async function sweepOrg(octokit, org, std, now = Date.now, readme = null,
     repos.push(entry);
   }
   return repos;
+}
+
+/** Log each drift finding with the case that fired (owner: name the case). Names stay in the log. */
+function logDrift(id, res, repo = undefined) {
+  for (const f of res.findings) getLogger().warn({ check: id, repo, case: f.kind, what: f.what }, 'org-model: drift');
+}
+
+/**
+ * The org.* checks that are switched on, for org_checks. Each reads only its
+ * own part of the org snapshot, so one unreadable part errors one check.
+ */
+export async function orgChecks(octokit, org, settings, model) {
+  const want = [
+    [settings.orgSecrets, 'org.secrets_visibility', 'critical', secretsVisibility],
+    [settings.orgRunnerGroups, 'org.runner_groups', 'critical', runnerGroups],
+    [settings.orgActionsPrApproval, 'org.actions_pr_approval', 'high', actionsPrApproval]
+  ].filter(([on]) => on);
+  if (!want.length) return [];
+  const snap = await fetchOrgSnapshot(octokit, org);
+  return want.map(([, id, severity, fn]) => {
+    const res = fn(snap, model);
+    logDrift(id, res);
+    return check(id, severity, res.code);
+  });
 }
 
 /**
@@ -223,9 +263,12 @@ export function createReportSweep({ octokitFactory, org, taskStore, stateStore, 
       const octokit = trackOctokit(await octokitFactory());
       const readme = readmeContext(config);
       const labelFixes = settings.reconcileLabels ? [] : null;
+      const wantModel = settings.bypassActors || settings.orgSecrets || settings.orgRunnerGroups || settings.orgActionsPrApproval;
+      const { model, error: modelError } = wantModel ? loadOrgModel(settings.orgModelPath) : { model: null, error: null };
+      if (modelError) getLogger().error({ error: modelError }, 'org-model: no model; the drift checks apply the floor only');
       const repos = await sweepOrg(octokit, org, getStandards(config), clock, readme,
         { mirror: settings.requiredContextsMirror, concurrency: settings.ciConcurrency, hostnameScan: settings.hostnameScan,
-          labels: settings.labelsSynced, labelFixes });
+          labels: settings.labelsSynced, labelFixes, bypass: settings.bypassActors, model });
       if (repos.length > MAX_REPOS) {
         getLogger().error({ repos: repos.length, max: MAX_REPOS }, 'report: too many repos; previous report kept');
         return { written: false, error: 'too many repos' };
@@ -239,6 +282,7 @@ export function createReportSweep({ octokitFactory, org, taskStore, stateStore, 
         build: build(),
         source: { trigger: 'sweep', last_sweep_at: iso(lastSweepAt), api: await rateNow(octokit, now) },
         repos,
+        orgChecks: await orgChecks(octokit, org, settings, model),
         reviews: reviewTotals(settings.windowDays, now),
         tasks: taskStore?.getReportStats(now) ||
           { pending: 0, in_progress: 0, failed: 0, oldest_pending_age_s: 0, stale_in_progress: 0 }

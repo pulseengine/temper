@@ -31,8 +31,8 @@
 import { analyzeGateSkips, remoteReusableCalls, PROBE_CONTRACT } from './gate-skip.js';
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import { getLogger } from './logger.js';
-import { createConfigurationPR } from './github-api.js';
 import {
   ensureRepositoryRuleset,
   translateBranchProtectionToRuleset,
@@ -56,6 +56,9 @@ export function getStandards(config = {}) {
   return {
     enabled: s.enabled === true,
     include_forks: s.include_forks === true,
+    // Reconcile a repo when a verified push to its default branch adds a
+    // required workflow's stub (stub-reconcile.js). Off by default.
+    stub_reconcile: s.stub_reconcile === true,
     required_signatures: s.required_signatures !== false,
     no_bypass: s.no_bypass !== false,
     accepted_deviations: new Set(Array.isArray(s.accepted_deviations) ? s.accepted_deviations : []),
@@ -266,7 +269,9 @@ export function loadSnapshotDir(dir, owner = 'pulseengine') {
     protection: read('protection.json'),
     branchRules: read('branch_rules.json'),
     rulesets: { status: list.status, body: list.status === 200 ? undefined : list.body, items },
-    workflows: read('workflows.json')
+    workflows: read('workflows.json'),
+    // Optional: caches written before the stub comparison carry no texts.
+    ...(fs.existsSync(path.join(dir, 'workflow_texts.json')) ? { workflowTexts: read('workflow_texts.json') } : {})
   };
 }
 
@@ -437,6 +442,9 @@ export function deriveState(snap) {
       ...rules.filter((r) => r.type === 'pull_request').map((r) => r.parameters?.required_approving_review_count || 0)),
     linearHistory: (prot ? prot.required_linear_history?.enabled === true : false) || ruleTypes.has('required_linear_history'),
     workflowFiles,
+    // Default-branch workflow texts by path; absent when the snapshot did
+    // not read them (older sweep caches).
+    workflowText: new Map(Array.isArray(snap.workflowTexts) ? snap.workflowTexts.map((t) => [t.path, t.text]) : []),
     tagRulesets: tagRulesets.map((r) => ({
       id: r.id,
       name: r.name,
@@ -467,12 +475,50 @@ export function intendedAutoMerge(state, std) {
   return std.merge.allow_auto_merge === true && intendedContexts(state, std).length > 0;
 }
 
+const TEMPER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const templateCache = new Map();
+
+/** A required workflow's template text from temper's tree, or null when unreadable. */
+export function readTemplateText(rel) {
+  if (!rel) return null;
+  if (!templateCache.has(rel)) {
+    let text = null;
+    try { text = fs.readFileSync(path.resolve(TEMPER_ROOT, rel), 'utf8'); } catch { text = null; }
+    templateCache.set(rel, text);
+  }
+  return templateCache.get(rel);
+}
+
+/**
+ * A required workflow's stub on the default branch, compared with the
+ * template rendered at the pin: 'absent', 'matches', 'differs', or
+ * 'unread' (file text, template or pin unavailable). Only a matching stub
+ * makes its context intended.
+ */
+export function stubState(state, wf) {
+  if (!state.workflowFiles.includes(wf.path)) return 'absent';
+  const text = state.workflowText?.get(wf.path);
+  const template = readTemplateText(wf.template);
+  if (text === undefined || template === null || !SHA_RE.test(String(wf.pin || ''))) return 'unread';
+  return text === renderWorkflowTemplate(template, { pin: wf.pin, defaultBranch: state.branch }) ? 'matches' : 'differs';
+}
+
+/**
+ * A required workflow's context is intended when its stub matches the
+ * template, or when the context is already required: a sync never removes
+ * it, even with a per-repo required_checks override and a stub that differs
+ * or could not be read.
+ */
+function stubIntended(state, wf) {
+  return state.allContexts.includes(wf.context) || stubState(state, wf) === 'matches';
+}
+
 /** The required-status-check contexts temper intends for a repo. */
 export function intendedContexts(state, std) {
   const override = std.repos?.[state.name]?.required_checks;
   const base = Array.isArray(override) ? override : state.allContexts;
   const wf = std.required_workflows
-    .filter((w) => state.workflowFiles.includes(w.path))
+    .filter((w) => stubIntended(state, w))
     .map((w) => w.context);
   return uniq([...base, ...wf]);
 }
@@ -624,12 +670,23 @@ export function evaluateRepo(snap, std) {
     queue && !st.mergeQueue ? 'per-repo rollout: every required workflow needs a merge_group trigger first' : ''));
 
   for (const wf of std.required_workflows) {
-    const present = st.workflowFiles.includes(wf.path);
+    const stub = stubState(st, wf);
     const required = st.allContexts.includes(wf.context);
     const pinned = SHA_RE.test(String(wf.pin || ''));
-    f.push(finding(wf.name, 'stub present and required', `stub ${present ? 'present' : 'absent'}, ${required ? 'required' : 'not required'}`,
-      !present || !required, !present && !pinned ? 'blocked' : 'auto',
-      !present && !pinned ? `standards.required_workflows "${wf.name}".pin is unset (pin to a merged temper sha)` : ''));
+    const req = required ? 'required' : 'not required';
+    if (stub === 'absent') {
+      f.push(finding(wf.name, 'stub present and required', `stub absent, ${req}`, true, pinned ? 'owner' : 'blocked',
+        pinned ? `the temper App cannot write .github/workflows; the owner pushes a prepared stub branch (owner, 2026-12-03)`
+          : `standards.required_workflows "${wf.name}".pin is unset (pin to a merged temper sha)`));
+    } else if (stub === 'matches') {
+      f.push(finding(wf.name, 'stub present and required', `stub present, ${req}`, !required, 'auto'));
+    } else if (stub === 'differs') {
+      f.push(finding(wf.name, 'stub present and required', `stub differs from the template at the pin, ${req}`, true, 'owner',
+        `the owner pushes the rendered template (${wf.template} at ${String(wf.pin).slice(0, 7)})`));
+    } else {
+      f.push({ ...finding(wf.name, 'stub present and required', `stub text unread, ${req}`, true, 'blocked',
+        pinned ? 'the stub or its template could not be read' : `standards.required_workflows "${wf.name}".pin is unset`), unread: true });
+    }
   }
 
   // A skipped required check passes: the filters in front of it must fail
@@ -692,7 +749,7 @@ export function intendedChecks(state, std) {
   const override = std.repos?.[state.name]?.required_checks;
   const named = new Set([
     ...(Array.isArray(override) ? override : []),
-    ...std.required_workflows.filter((w) => state.workflowFiles.includes(w.path)).map((w) => w.context)
+    ...std.required_workflows.filter((w) => stubIntended(state, w)).map((w) => w.context)
   ]);
   return intendedContexts(state, std).map((context) => {
     const app = named.has(context) ? std.checks_app_id : state.contextApps?.get(context);
@@ -740,7 +797,7 @@ export function renderWorkflowTemplate(text, { pin, defaultBranch }) {
  *
  * @returns {Promise<string[]>} human-readable list of actions taken
  */
-export async function enforceStandards(octokit, owner, protectionConfig, snap, std, { readTemplate } = {}) {
+export async function enforceStandards(octokit, owner, protectionConfig, snap, std) {
   const evaluation = evaluateRepo(snap, std);
   const st = evaluation.state;
   const repo = st.name;
@@ -805,15 +862,13 @@ export async function enforceStandards(octokit, owner, protectionConfig, snap, s
     }
   }
 
+  // The stub is never written here: the temper App has no workflows
+  // permission (the owner keeps it off), so the write would be refused and
+  // abort the rest of the sync. A missing stub stays a reported finding
+  // (fix 'owner'); the owner pushes a prepared branch.
   for (const wf of std.required_workflows) {
     if (st.workflowFiles.includes(wf.path)) continue;
-    if (!SHA_RE.test(String(wf.pin || ''))) {
-      getLogger().info(`Skipping ${wf.name} stub for ${owner}/${repo}: pin unset`);
-      continue;
-    }
-    const content = renderWorkflowTemplate(readTemplate(wf.template), { pin: wf.pin, defaultBranch: branch });
-    await createConfigurationPR(octokit, owner, repo, wf.path, content, `ci: add ${wf.name} (temper standard)`);
-    done.push(`PR: add ${wf.path}`);
+    getLogger().info(`${wf.name} stub absent in ${owner}/${repo}: reported, not written (owner-pushed)`);
   }
 
   return { evaluation, actions: done };
