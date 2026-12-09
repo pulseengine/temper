@@ -171,6 +171,22 @@ export function validateConfig(config) {
         'org_runner_groups', 'org_actions_pr_approval']) {
         if (rp[k] !== undefined && typeof rp[k] !== 'boolean') errors.push(`report.${k} must be a boolean`);
       }
+      if (rp.auto_apply !== undefined) {
+        const aa = rp.auto_apply;
+        if (typeof aa !== 'object' || aa === null || Array.isArray(aa)) {
+          errors.push('report.auto_apply must be an object');
+        } else {
+          if (aa.enabled !== undefined && typeof aa.enabled !== 'boolean') {
+            errors.push('report.auto_apply.enabled must be a boolean');
+          }
+          if (aa.repos !== undefined) {
+            const ok = Array.isArray(aa.repos) &&
+              aa.repos.every((s) => typeof s === 'string' && /^[A-Za-z0-9._-]+$/.test(s)) &&
+              new Set(aa.repos).size === aa.repos.length;
+            if (!ok) errors.push('report.auto_apply.repos must be a list of distinct repo names');
+          }
+        }
+      }
       if (rp.path !== undefined && (typeof rp.path !== 'string' || !rp.path.startsWith('/'))) {
         errors.push('report.path must be an absolute path');
       }

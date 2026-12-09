@@ -545,6 +545,45 @@ describe('report sweep', () => {
     expect(ids).toEqual(expect.arrayContaining(['workflow.hostname_scan', 'ci.concurrency']));
   });
 
+  it('run() with auto_apply writes fixes only on listed repos, after the report is written', async () => {
+    const writes = [];
+    const runWith = async (autoApplyCfg, tag, build = BUILD) => {
+      const file = path.join(dir, `aa-${tag}.json`);
+      const base = fakeOctokit({ good: compliantSnapshot('good'), bad: unsigned(compliantSnapshot('bad')), other: unsigned(compliantSnapshot('other')) });
+      const octokit = {
+        ...base,
+        paginate: async (r, p) => (r === 'GET /repos/{owner}/{repo}/rulesets'
+          ? (await base.request(r, p)).data : base.paginate(r, p)),
+        request: async (r, p) => {
+          if (!r.startsWith('GET ')) {
+            writes.push(`${tag} ${p.repo} ${r.split(' ')[0]}` + (fs.existsSync(file) ? '' : ' BEFORE-REPORT'));
+            return { status: 200, data: {} };
+          }
+          return base.request(r, p);
+        }
+      };
+      const cfg = { ...REPO_CONFIG, report: { enabled: true, path: file, sweep_interval_hours: 12, auto_apply: autoApplyCfg } };
+      return createReportSweep({ octokitFactory: async () => octokit, org: 'pulseengine', config: cfg, clock: () => Date.parse(T), build }).run();
+    };
+    const on = await runWith({ enabled: true, repos: ['bad', 'good'] }, 'on');
+    expect(on.written).toBe(true);
+    expect(on.applied.map((a) => a.repo)).toEqual(['bad', 'good']);
+    expect(on.applied[0].actions).toContain('classic protection: required_signatures on');
+    // 'other' has the same drift but is not listed: never written
+    expect(writes.some((w) => w.startsWith('on bad '))).toBe(true);
+    expect(writes.every((w) => /^on (bad|good) /.test(w))).toBe(true);
+    expect(writes.some((w) => w.endsWith('BEFORE-REPORT'))).toBe(false);
+    // negative control: the same drift, the list off, no write
+    const off = await runWith({ enabled: false, repos: ['bad', 'good'] }, 'off');
+    expect(off.written).toBe(true);
+    expect(off.applied).toBeUndefined();
+    expect(writes.some((w) => w.startsWith('off '))).toBe(false);
+    // a sweep that wrote no report applies nothing
+    const unwritten = await runWith({ enabled: true, repos: ['bad'] }, 'unwritten', () => ({ ...BUILD(), commit: '' }));
+    expect(unwritten).toEqual({ written: false, error: 'invalid temper.commit' });
+    expect(writes.some((w) => w.startsWith('unwritten '))).toBe(false);
+  });
+
   it('hostnameScan on emits workflow.hostname_scan per repo; off emits none', async () => {
     const octokit = fakeOctokit({ good: compliantSnapshot('good') });
     const on = await sweepOrg(octokit, 'pulseengine', std(), () => Date.parse(T), null, { hostnameScan: true });

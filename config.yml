@@ -359,6 +359,14 @@ report:
   # and the dependabot labels, the set the org sync creates) after each sweep.
   # Other missing labels are reported, never invented.
   reconcile_labels: true
+  # Auto-apply (owner, 2026-12-02, option ii): after each sweep that wrote a
+  # report, temper applies the standards' auto fixes to the repos listed here,
+  # and only to them. The list grows batch by batch, each batch on the owner's
+  # go. Required-workflow stub PRs are not opened here; they roll out by sync.
+  # Unlisted repos stay read-only until a sync.
+  auto_apply:
+    enabled: false
+    repos: []
 
 # Shared README blocks (docs/readme-blocks.md). Off until smithy flips it in a
 # separate PR. With enabled: true, every report sweep runs the readme-blocks
