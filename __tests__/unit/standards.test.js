@@ -519,12 +519,52 @@ describe('managed and tag rulesets', () => {
       .toBe(`a@${'c'.repeat(40)} [master]`);
   });
 
-  it('the stub template guards its self-hosted job fail-closed', () => {
+  it('the stub template selects the self-hosted runner from an allowlist of trusted events', () => {
     const text = fs.readFileSync(path.join(__dirname, '..', '..', 'templates', 'workflows', 'hostname-scan.yml'), 'utf8');
     const runsOn = yaml.load(text).jobs['hostname-scan']['runs-on'];
-    // self-hosted only when the event is not a PR or the PR head is this repo
-    expect(runsOn).toBe("${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('[\"self-hosted\",\"linux\",\"x64\",\"light\"]') || 'ubuntu-24.04' }}");
+    // self-hosted only for a push or a PR whose head is this repo
+    expect(runsOn).toBe("${{ (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('[\"self-hosted\",\"linux\",\"x64\",\"light\"]') || 'ubuntu-24.04' }}");
+    expect(runsOn).not.toMatch(/event_name\s*!=/);
     expect(runsOn).not.toMatch(/head\.repo\.fork/);
+  });
+
+  it('the stub template routes each event to the expected runner', () => {
+    const text = fs.readFileSync(path.join(__dirname, '..', '..', 'templates', 'workflows', 'hostname-scan.yml'), 'utf8');
+    const expr = yaml.load(text).jobs['hostname-scan']['runs-on'].replace(/^\$\{\{\s*|\s*\}\}$/g, '');
+    // A small evaluator for the subset the template uses: ( ) && || ==,
+    // string literals, fromJSON('[...]') and three context names. It follows
+    // GitHub's && / || value semantics (the operand value, not a boolean).
+    const runner = (event, headRepo) => {
+      const ctx = {
+        'github.event_name': event,
+        'github.event.pull_request.head.repo.full_name': headRepo,
+        'github.repository': 'pulseengine/x'
+      };
+      const toks = expr.match(/fromJSON\('[^']*'\)|'[^']*'|&&|\|\||==|[()]|[\w.]+/g);
+      let i = 0;
+      const atom = () => {
+        const t = toks[i++];
+        if (t === '(') { const v = or(); i++; return v; }
+        if (t.startsWith('fromJSON(')) return JSON.parse(t.slice(10, -2));
+        if (t.startsWith("'")) return t.slice(1, -1);
+        if (!(t in ctx)) throw new Error(`unknown name ${t}`);
+        return ctx[t];
+      };
+      const eq = () => { let v = atom(); while (toks[i] === '==') { i++; v = v === atom(); } return v; };
+      const and = () => { let v = eq(); while (toks[i] === '&&') { i++; const r = eq(); v = v ? r : v; } return v; };
+      const or = () => { let v = and(); while (toks[i] === '||') { i++; const r = and(); v = v || r; } return v; };
+      const v = or();
+      expect(i).toBe(toks.length);
+      return v;
+    };
+    const SELF = ['self-hosted', 'linux', 'x64', 'light'];
+    expect(runner('push', null)).toEqual(SELF);
+    expect(runner('pull_request', 'pulseengine/x')).toEqual(SELF);
+    expect(runner('pull_request', 'someone/x')).toBe('ubuntu-24.04');
+    expect(runner('pull_request', null)).toBe('ubuntu-24.04');
+    for (const ev of ['merge_group', 'workflow_dispatch', 'schedule', 'pull_request_target', 'issue_comment', 'workflow_run']) {
+      expect(runner(ev, 'pulseengine/x')).toBe('ubuntu-24.04');
+    }
   });
 
   it('the stub template fails on an empty denylist wherever secrets are available', () => {

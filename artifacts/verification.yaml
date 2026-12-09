@@ -750,3 +750,27 @@ artifacts:
     links:
       - type: verifies
         target: REQ-065
+
+  - id: VER-059
+    type: verification
+    title: The stub template's runs-on routes only push and same-repository pull_request events to the self-hosted runner
+    status: implemented
+    description: >
+      __tests__/unit/standards.test.js "the stub template selects the
+      self-hosted runner from an allowlist of trusted events" pins the
+      exact runs-on expression and rejects any `event_name !=` form. "the
+      stub template routes each event to the expected runner" evaluates the
+      expression, with GitHub's && / || value semantics, for push, a
+      same-repository pull_request, a pull_request from another repository,
+      one with no head repository, merge_group, workflow_dispatch, schedule,
+      pull_request_target, issue_comment and workflow_run. Negative
+      controls: the previous `event_name != 'pull_request' || …` form fails
+      both tests, and an allowlist that also admits merge_group fails the
+      routing test.
+    fields:
+      method: automated-test
+      test-name: "the stub template routes each event to the expected runner"
+      test-location: __tests__/unit/standards.test.js
+    links:
+      - type: verifies
+        target: REQ-066

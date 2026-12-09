@@ -1226,3 +1226,51 @@ artifacts:
     links:
       - type: satisfies
         target: REQ-065
+
+  - id: REQ-066
+    type: requirement
+    title: The hostname-scan stub template SHALL select the self-hosted runner only for a push or a pull_request whose head is the same repository; every other event SHALL run on a hosted runner
+    status: implemented
+    description: >
+      Owner decision, 2026-12-09, relayed first-hand by pulseengine.eu.
+      Runner selection uses an allowlist of trusted events. The job's
+      runs-on selects the self-hosted labels for a push, or for a
+      pull_request whose head repository is this repository. Every other
+      event gets ubuntu-24.04: merge_group, a pull_request from another
+      repository, one whose head repository is gone, and the dispatch,
+      schedule and comment events. The scan is cheap, so a hosted runner
+      in the merge queue costs little.
+    fields:
+      priority: must
+      category: functional
+      effect: behaviour
+    links:
+      - type: derives-from
+        target: SC-002
+
+  - id: DD-014
+    type: design-decision
+    title: The stub's runner selection is a plain allowlist of trusted events; everything else runs hosted
+    status: implemented
+    fields:
+      decision: >
+        templates/workflows/hostname-scan.yml selects
+        ["self-hosted","linux","x64","light"] when event_name is push, or
+        pull_request with head.repo.full_name equal to github.repository,
+        and ubuntu-24.04 otherwise. The template's action pin is unchanged:
+        only the workflow text changes, so the stubs are re-rendered from
+        the new template at the same pin.
+      rationale: >
+        A denylist names the events that must not reach the self-hosted
+        runner, so an event it does not name gets through. An allowlist
+        names the events that may, and anything new defaults to hosted.
+        The scan runs in seconds, so a hosted runner for merge_group costs
+        little, and the stub can stay on the plain allowlist.
+      alternatives: >
+        Keep the denylist and add events to it (any event left out reaches
+        the self-hosted runner); a separate trust job that admits
+        merge_group to the self-hosted runner (more moving parts than a
+        seconds-long scan needs).
+    links:
+      - type: satisfies
+        target: REQ-066
