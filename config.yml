@@ -202,12 +202,14 @@ standards:
     # #85, #86 and #87; Kani split into two jobs at #85); release builds are
     # path-filtered and the confined-runner controls never run on a PR, so
     # both stay out. Same list as zwinger's .github/required-contexts.txt (#87).
+    # Owner decision macos-off-gate, 2026-12-10 (relayed by pulseengine.eu):
+    # "macOS confinement (seatbelt)" is no longer required; it runs on the
+    # hosted macOS pool and stays an advisory check.
     zwinger:
       required_approving_review_count: 1
       required_checks:
         - "Linux confinement (self-hosted x64)"
         - "Linux confinement (hosted aarch64)"
-        - "macOS confinement (seatbelt)"
         - "Rivet traceability"
         - "Architecture model (spar)"
         - "cargo mutants (parser + planner)"
