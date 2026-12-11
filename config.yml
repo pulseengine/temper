@@ -93,6 +93,11 @@ standards:
   # (ok, severity low) and never written. enforce_admins off keeps the admin's
   # emergency merge; required approving reviews stay at 0 until the agents
   # have their own GitHub identity (revisit then).
+  # Owner decision admin-bypass-lapse, 2026-12-11 (relayed by pulseengine.eu):
+  # the enforce_admins deviation lapses per repo when its classic protection
+  # is retired in favour of the managed ruleset, warte and kiln included.
+  # The managed ruleset never gets a bypass (no_bypass), and the accepted
+  # finding is only produced while classic protection exists.
   accepted_deviations: [enforce_admins, required_reviews]
   # Strip bypass actors from repo rulesets temper does not manage. Shown in the
   # plan per ruleset before any apply.
