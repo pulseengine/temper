@@ -318,6 +318,22 @@ describe('evaluateRepo', () => {
     expect(evStrict.findings.some((f) => f.accepted)).toBe(false);
   });
 
+  it('the enforce_admins deviation lapses once classic protection is retired (admin-bypass-lapse, 2026-12-11)', () => {
+    for (const name of ['warte', 'kiln']) {
+      const snap = compliantSnapshot(name);
+      snap.protection = err(404, 'Branch not protected');
+      const ev = evaluateRepo(snap, std());
+      expect(drifted(ev)).toEqual([]);
+      expect(ev.findings.some((f) => f.rule === 'enforce_admins')).toBe(false);
+      expect(ev.findings.find((f) => f.rule === 'no_bypass')).toMatchObject({ drift: false });
+      // the managed ruleset carries no bypass for them
+      expect(buildManagedRuleset(REPO_CONFIG.branch_protection.default, deriveState(snap), std()).bypass_actors).toEqual([]);
+      // negative control: an admin bypass on the managed ruleset is drift, not accepted
+      snap.rulesets.items[0].bypass_actors = [ADMIN];
+      expect(drifted(evaluateRepo(snap, std()))).toContain('no_bypass');
+    }
+  });
+
   it('an accepted deviation does not hide a bypass actor on a branch ruleset', () => {
     const snap = compliantSnapshot();
     snap.protection.body.enforce_admins.enabled = false;
