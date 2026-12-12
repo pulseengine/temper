@@ -1,5 +1,5 @@
 //! The real GitHub and warte clients: HTTPS through ureq, the App JWT
-//! signed RS256 with ring. Secrets are read from files and sent only as
+//! signed RS256 with aws-lc-rs. Secrets are read from files and sent only as
 //! Authorization headers to the configured hosts.
 
 use crate::reply::Outcome;
@@ -13,19 +13,34 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const UA: &str = concat!("temper-triage/", env!("CARGO_PKG_VERSION"));
 
-fn agent_with(tls: Option<ureq::tls::TlsConfig>) -> ureq::Agent {
-    let mut b = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(30)))
-        .max_redirects(0)
-        .user_agent(UA);
-    if let Some(t) = tls {
-        b = b.tls_config(t);
-    }
-    b.build().into()
+/// The one TLS crypto provider every client here uses: aws-lc-rs, whose
+/// default key-exchange groups put X25519MLKEM768 first, so a server that
+/// supports it negotiates the post-quantum hybrid (owner decision pqc-tls,
+/// 2026-12-12). ureq is built without its ring feature, so there is no
+/// other provider to fall back to.
+pub fn tls_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
 
+fn agent_with(tls: ureq::tls::TlsConfig) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(30)))
+        .max_redirects(0)
+        .user_agent(UA)
+        .tls_config(tls)
+        .build()
+        .into()
+}
+
+/// An agent trusting the public web roots (webpki-roots), on `tls_provider`.
 fn agent() -> ureq::Agent {
-    agent_with(None)
+    agent_with(
+        ureq::tls::TlsConfig::builder()
+            .provider(ureq::tls::TlsProvider::Rustls)
+            .root_certs(ureq::tls::RootCerts::WebPki)
+            .unversioned_rustls_crypto_provider(tls_provider())
+            .build(),
+    )
 }
 
 /// A TLS config that trusts exactly the certificates in the PEM file at
@@ -49,11 +64,10 @@ pub fn tls_trusting(path: &str) -> Result<ureq::tls::TlsConfig, String> {
     if roots.is_empty() {
         return Err(format!("warte_ca_file {path}: no certificate in it"));
     }
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
     Ok(ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::Rustls)
         .root_certs(ureq::tls::RootCerts::Specific(Arc::new(certs)))
-        .unversioned_rustls_crypto_provider(provider)
+        .unversioned_rustls_crypto_provider(tls_provider())
         .build())
 }
 
@@ -96,15 +110,15 @@ fn pem_der(pem: &str) -> Result<(Vec<u8>, bool), String> {
     Ok((der, pkcs1))
 }
 
-pub struct AppKey(ring::signature::RsaKeyPair);
+pub struct AppKey(aws_lc_rs::signature::RsaKeyPair);
 
 impl AppKey {
     pub fn from_pem(pem: &str) -> Result<AppKey, String> {
         let (der, pkcs1) = pem_der(pem)?;
         let kp = if pkcs1 {
-            ring::signature::RsaKeyPair::from_der(&der)
+            aws_lc_rs::signature::RsaKeyPair::from_der(&der)
         } else {
-            ring::signature::RsaKeyPair::from_pkcs8(&der)
+            aws_lc_rs::signature::RsaKeyPair::from_pkcs8(&der)
         };
         kp.map(AppKey).map_err(|e| format!("app key: {e}"))
     }
@@ -118,11 +132,11 @@ impl AppKey {
                 .to_string(),
         );
         let msg = format!("{head}.{claims}");
-        let mut sig = vec![0u8; self.0.public().modulus_len()];
+        let mut sig = vec![0u8; self.0.public_modulus_len()];
         self.0
             .sign(
-                &ring::signature::RSA_PKCS1_SHA256,
-                &ring::rand::SystemRandom::new(),
+                &aws_lc_rs::signature::RSA_PKCS1_SHA256,
+                &aws_lc_rs::rand::SystemRandom::new(),
                 msg.as_bytes(),
                 &mut sig,
             )
@@ -235,7 +249,7 @@ impl RealWarte {
     /// `ca_file`: trust only this CA for warte (see `tls_trusting`).
     pub fn new(base: &str, token: &str, ca_file: Option<&str>) -> Result<RealWarte, String> {
         let http = match ca_file {
-            Some(p) => agent_with(Some(tls_trusting(p)?)),
+            Some(p) => agent_with(tls_trusting(p)?),
             None => agent(),
         };
         Ok(RealWarte {

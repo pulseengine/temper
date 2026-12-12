@@ -2,9 +2,9 @@
 //! verifies under the key's public half. Keys are generated per run with
 //! openssl (none is committed); a missing openssl fails the test.
 
+use aws_lc_rs::signature::{KeyPair, RsaKeyPair, UnparsedPublicKey, RSA_PKCS1_2048_8192_SHA256};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use ring::signature::{KeyPair, RsaKeyPair, UnparsedPublicKey, RSA_PKCS1_2048_8192_SHA256};
 use std::process::Command;
 use temper_triage::net::AppKey;
 
