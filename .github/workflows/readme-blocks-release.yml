@@ -115,8 +115,8 @@ jobs:
       # deploys only the p1 file (pulseengine/temper#128).
       - name: Smoke-test the component under wasmtime
         env:
-          WASMTIME_VERSION: v50.0.1
-          WASMTIME_SHA256: 685466455dd42a14774a86c36c8f2e45cbb9bd6d92a850139315df60a75498a5
+          WASMTIME_VERSION: v51.0.2
+          WASMTIME_SHA256: e612cc8230a5c48671944e35d5f49ebe485c4280ab5caed201ec52b6e5f6ebfe
         run: |
           set -euo pipefail
           grep -aq exit-with-code "$COMPONENT"
@@ -202,7 +202,7 @@ jobs:
           {
             echo "rustc: 1.100.0 (dtolnay/rust-toolchain, pinned in build-module)"
             echo "targets: wasm32-wasip1 (temper loads it with node:wasi), wasm32-wasip2 (component)"
-            echo "smoke runner for wasip2: wasmtime v50.0.1 (sha256-pinned)"
+            echo "smoke runner for wasip2: wasmtime v51.0.2 (sha256-pinned)"
             echo "rivet-yaml: rivet tag v0.43.3 (tools/readme-blocks/Cargo.lock)"
             echo "cosign: v2.4.1 (sigstore/cosign-installer, pinned below)"
             echo "runner: $(uname -srm)"

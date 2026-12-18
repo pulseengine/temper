@@ -248,8 +248,8 @@ jobs:
       - name: readme-blocks runs as a wasip2 component under wasmtime
         working-directory: tools/readme-blocks
         env:
-          WASMTIME_VERSION: v50.0.1
-          WASMTIME_SHA256: 685466455dd42a14774a86c36c8f2e45cbb9bd6d92a850139315df60a75498a5
+          WASMTIME_VERSION: v51.0.2
+          WASMTIME_SHA256: e612cc8230a5c48671944e35d5f49ebe485c4280ab5caed201ec52b6e5f6ebfe
         run: |
           set -euo pipefail
           rustup target add wasm32-wasip2
