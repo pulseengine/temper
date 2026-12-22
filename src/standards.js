@@ -35,6 +35,13 @@ import { fileURLToPath } from 'url';
 import { getLogger } from './logger.js';
 import {
   ensureRepositoryRuleset,
+  readRuleset,
+  updateRuleset,
+  requiredContexts,
+  rulesRead,
+  isRepositoryOwned,
+  rulesetUpdate,
+  weakenedBy,
   translateBranchProtectionToRuleset,
   TEMPER_RULESET_NAME
 } from './rulesets.js';
@@ -232,7 +239,8 @@ export async function fetchSnapshot(octokit, owner, name) {
     repoLabels,
     protection,
     branchRules,
-    rulesets: { status: list.status, body: list.status === 200 ? undefined : list.body, items },
+    // complete: the answer was a list (a 200 that is not one holds no items).
+    rulesets: { status: list.status, body: list.status === 200 ? undefined : list.body, items, complete: list.status === 200 && Array.isArray(list.body) },
     workflows,
     workflowTexts,
     workflowUnread,
@@ -405,6 +413,16 @@ export function deriveState(snap) {
     .map((r) => r.name);
   const tagRulesets = rulesets.filter((r) => r.target === 'tag');
 
+  // Checks by ruleset name, whether or not the ruleset applies right now: the
+  // managed one keeps its checks when a sync switches it back on.
+  const checksByRuleset = new Map(rulesets.filter(isRepositoryOwned).map((r) => {
+    const params = (r.rules || []).filter((x) => x.type === 'required_status_checks').map((x) => x.parameters || {});
+    return [r.name, {
+      checks: params.flatMap((p) => p.required_status_checks || []),
+      strict: params.some((p) => p.strict_required_status_checks_policy === true)
+    }];
+  }));
+
   const forbidden = [snap.protection, snap.rulesets].some(
     (x) => x?.status === 403 && /upgrade to github pro|make this repository public/i.test(x?.body?.message || '')
   );
@@ -415,7 +433,7 @@ export function deriveState(snap) {
     private: repo.private === true,
     fork: repo.fork === true,
     archived: repo.archived === true,
-    planBlocked: forbidden,
+    planBlocked: forbidden && repo.private === true,
     protectionStatus: snap.protection?.status,
     hasLegacy: Boolean(prot),
     enforceAdmins,
@@ -429,6 +447,7 @@ export function deriveState(snap) {
     bindingContexts,
     allContexts: uniq([...legacyContexts, ...rulesetContexts]),
     contextApps,
+    checksByRuleset,
     bindingApps,
     rulesetStrict,
     rulesetBypass,
@@ -513,10 +532,12 @@ function stubIntended(state, wf) {
   return state.allContexts.includes(wf.context) || stubState(state, wf) === 'matches';
 }
 
+const managedChecks = (state, std) => state.checksByRuleset?.get(std.managed_ruleset_name)?.checks || [];
+
 /** The required-status-check contexts temper intends for a repo. */
 export function intendedContexts(state, std) {
   const override = std.repos?.[state.name]?.required_checks;
-  const base = Array.isArray(override) ? override : state.allContexts;
+  const base = Array.isArray(override) ? override : uniq([...state.allContexts, ...managedChecks(state, std).map((c) => c.context)]);
   const wf = std.required_workflows
     .filter((w) => stubIntended(state, w))
     .map((w) => w.context);
@@ -752,7 +773,8 @@ export function intendedChecks(state, std) {
     ...std.required_workflows.filter((w) => stubIntended(state, w)).map((w) => w.context)
   ]);
   return intendedContexts(state, std).map((context) => {
-    const app = named.has(context) ? std.checks_app_id : state.contextApps?.get(context);
+    const app = named.has(context) ? std.checks_app_id
+      : managedChecks(state, std).find((c) => c.context === context)?.integration_id || state.contextApps?.get(context);
     return app ? { context, integration_id: app } : { context };
   });
 }
@@ -765,7 +787,8 @@ export function repoReviewCount(std, repo) {
 
 export function buildManagedRuleset(protectionConfig, state, std) {
   const contexts = intendedChecks(state, std);
-  const strict = state.mergeQueue ? std.queue_strict : state.legacyStrict || state.rulesetStrict;
+  const strict = state.mergeQueue ? std.queue_strict
+    : state.legacyStrict || state.rulesetStrict || state.checksByRuleset?.get(std.managed_ruleset_name)?.strict === true;
   // A repo-level review count overrides branch_protection's, so a sync keeps
   // an owner-approved tightening instead of writing the org default back.
   const reviews = repoReviewCount(std, state.name);
@@ -790,6 +813,99 @@ export function renderWorkflowTemplate(text, { pin, defaultBranch }) {
   return text.replace(/__TEMPER_PIN__/g, pin).replace(/__TEMPER_DEFAULT_BRANCH__/g, defaultBranch);
 }
 
+// GitHub returns at most 100 entries a page; a full page may not be all of them.
+const PAGE = 100;
+
+/** What temper changes in its own ruleset on purpose (weakenedBy). */
+function intendedChanges(state, std) {
+  const override = std.repos?.[state.name]?.required_checks;
+  return {
+    rebind: [...(Array.isArray(override) ? override : []), ...std.required_workflows.map((w) => w.context)],
+    strictOff: state.mergeQueue && std.queue_strict === false,
+    defaultBranch: state.branch
+  };
+}
+
+/** Does an active ruleset cover the default branch? */
+function coversDefault(rs, branch) {
+  const inc = rs.conditions?.ref_name?.include || [];
+  const exc = rs.conditions?.ref_name?.exclude || [];
+  return (rs.target || 'branch') === 'branch' && rs.enforcement === 'active' && exc.length === 0
+    && ['~DEFAULT_BRANCH', '~ALL', `refs/heads/${branch}`].some((x) => inc.includes(x));
+}
+
+/**
+ * Why a sync does not write to this repo, or null (REQ-068). GitHub answers
+ * about the same rules twice, as branch rules and as rulesets: where the two
+ * disagree, the read is not complete.
+ */
+export function snapshotProblem(snap, std, protectionConfig = null) {
+  const missing = [];
+  const http = (part) => (part?.status ? `HTTP ${part.status}` : 'no answer');
+  const where = `${snap.owner}/${snap.name}`;
+  const incomplete = () => `the protection of ${where} could not be read completely: ${missing.join('; ')}`;
+
+  if (snap.repo?.status !== 200 || !snap.repo.body?.name || !snap.repo.body.default_branch) {
+    missing.push(`repository (${http(snap.repo)})`);
+    return incomplete();
+  }
+  const { scope, state, tags } = evaluateRepo(snap, std);
+  if (scope !== 'enforced') return null; // no rule is written there
+
+  const prot = snap.protection;
+  const unprotected = prot?.status === 404 && /branch not (protected|found)/i.test(prot.body?.message || '');
+  if (!unprotected && !(prot?.status === 200 && prot.body?.enforce_admins)) {
+    missing.push(`branch protection (${http(prot)})`);
+  }
+
+  const rules = snap.branchRules?.body;
+  const branchRead = snap.branchRules?.status === 200 && Array.isArray(rules) && rules.length < PAGE && rulesRead({ rules });
+  if (!branchRead) missing.push(`branch rules (${http(snap.branchRules)})`);
+
+  const items = snap.rulesets?.items || [];
+  const listRead = snap.rulesets?.status === 200 && snap.rulesets.complete !== false && items.length < PAGE;
+  if (!listRead) missing.push(`rulesets (${http(snap.rulesets)})`);
+  for (const rs of items) {
+    // temper never writes an organization's ruleset; its rules are in the branch rules.
+    if (isRepositoryOwned(rs) && (rs._fetch_status !== undefined || !rulesRead(rs))) missing.push(`ruleset ${rs.id}`);
+  }
+  if (missing.length) return incomplete();
+
+  const known = new Set(items.map((rs) => rs.id));
+  if (rules.some((r) => r.ruleset_id !== undefined && !known.has(r.ruleset_id))) {
+    missing.push('rulesets (the branch rules name one that is not listed)');
+  }
+  for (const r of rules) {
+    const rs = items.find((x) => x.id === r.ruleset_id);
+    if (!rs || !isRepositoryOwned(rs)) continue;
+    const checks = requiredContexts(rs);
+    if (!rs.rules.some((x) => x.type === r.type) || requiredContexts({ rules: [r] }).some((c) => !checks.includes(c))) {
+      missing.push(`ruleset ${rs.id} (the branch rules show more of ${r.type})`);
+    }
+  }
+  const effective = new Set(state.allContexts);
+  for (const rs of items) {
+    if (coversDefault(rs, state.branch) && requiredContexts(rs).some((c) => !effective.has(c))) {
+      missing.push(`branch rules (required checks of ruleset ${rs.id} are absent)`);
+    }
+  }
+  const own = (name) => items.find((rs) => rs.name === name && isRepositoryOwned(rs));
+  const managed = own(std.managed_ruleset_name);
+  // temper never writes its ruleset without rules.
+  if (managed?.rules?.length === 0) missing.push(`ruleset ${managed.id} (empty)`);
+  if (missing.length) return incomplete();
+
+  // Would an update take something away? Better found before the first write.
+  const tagRuleset = std.tag_protection.enabled && !tags.meets ? own(std.tag_protection.name) : null;
+  try {
+    if (managed && protectionConfig) rulesetUpdate(where, managed, buildManagedRuleset(protectionConfig, state, std), intendedChanges(state, std));
+    if (tagRuleset) rulesetUpdate(where, tagRuleset, buildTagRuleset(std, tags.include));
+  } catch (err) {
+    return err.message;
+  }
+  return null;
+}
+
 /**
  * Close the auto-fixable drift for one repo. Never replaces classic protection
  * wholesale (that would wipe per-repo contexts); every legacy change uses the
@@ -798,6 +914,8 @@ export function renderWorkflowTemplate(text, { pin, defaultBranch }) {
  * @returns {Promise<string[]>} human-readable list of actions taken
  */
 export async function enforceStandards(octokit, owner, protectionConfig, snap, std) {
+  const problem = snapshotProblem(snap, std, protectionConfig);
+  if (problem) throw new Error(problem);
   const evaluation = evaluateRepo(snap, std);
   const st = evaluation.state;
   const repo = st.name;
@@ -823,7 +941,7 @@ export async function enforceStandards(octokit, owner, protectionConfig, snap, s
   }
 
   const managed = buildManagedRuleset(protectionConfig, st, std);
-  const r = await ensureRepositoryRuleset(octokit, owner, repo, managed);
+  const r = await ensureRepositoryRuleset(octokit, owner, repo, managed, intendedChanges(st, std));
   if (r.action !== 'unchanged') done.push(`ruleset "${managed.name}": ${r.action}`);
 
   // After the ruleset, so auto-merge comes on only once required checks exist.
@@ -838,11 +956,10 @@ export async function enforceStandards(octokit, owner, protectionConfig, snap, s
   if (std.no_bypass && std.fix_foreign_bypass) {
     for (const b of st.rulesetBypass) {
       if (b.name === std.managed_ruleset_name || (b.source_type && b.source_type !== 'Repository')) continue;
-      const full = (snap.rulesets.items || []).find((x) => x.id === b.id);
-      await octokit.request('PUT /repos/{owner}/{repo}/rulesets/{ruleset_id}', {
-        owner,
-        repo,
-        ruleset_id: b.id,
+      const full = await readRuleset(octokit, owner, repo, b.id);
+      const gone = weakenedBy(snap.rulesets.items.find((x) => x.id === b.id), full);
+      if (gone.length) throw new Error(`ruleset ${b.id} of ${owner}/${repo} shows less than a moment ago: ${gone.join(', ')}; not written`);
+      await updateRuleset(octokit, owner, repo, full, {
         name: full.name,
         target: full.target,
         enforcement: full.enforcement,

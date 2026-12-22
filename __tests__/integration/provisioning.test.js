@@ -205,6 +205,21 @@ describe('provisionRepo', () => {
     );
   });
 
+  it('says when the configuration failed and leaves the issue open', async () => {
+    configureRepository.mockResolvedValueOnce({ success: false, error: 'Nothing changed: no answer' });
+    const octokit = makeOctokit({ name: 'new-svc', html_url: 'x', default_branch: 'main' });
+    await provisionRepo(
+      { sourceOwner: 'pulseengine', sourceRepo: 'repo-requests', sourceIssue: 42,
+        params: { name: 'new-svc', visibility: 'private', description: 'svc', topics: [] } },
+      { octokit }
+    );
+    const calls = octokit.request.mock.calls;
+    const comment = calls.find(([route]) => route.endsWith('/comments'))[1].body;
+    expect(comment).toMatch(/Configuration failed: Nothing changed: no answer/);
+    expect(comment).not.toMatch(/Configuration applied/);
+    expect(calls.some(([route]) => route === 'PATCH /repos/{owner}/{repo}/issues/{issue_number}')).toBe(false);
+  });
+
   it('uses template generation when templateRepo is set', async () => {
     const created = {
       name: 'from-tpl',

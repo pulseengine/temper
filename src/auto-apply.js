@@ -4,8 +4,7 @@
  * `report.auto_apply.repos`. The list grows batch by batch, each batch on the
  * owner's go. Every other repo stays read-only until a sync.
  *
- * It runs the same enforceStandards a sync runs, minus the required-workflow
- * stub PRs: those roll out by sync, pilot first, in their own batches. Held,
+ * It runs the same enforceStandards a sync runs; no stub is ever written. Held,
  * fork, archived and unenforceable repos get no writes (enforceStandards
  * returns early for any scope other than `enforced`).
  */
@@ -35,7 +34,6 @@ export async function autoApply(octokit, org, swept, config, { fetch = fetchSnap
     getLogger().warn('auto-apply: standards or branch_protection off; nothing applied');
     return [];
   }
-  const stdForRun = { ...std, required_workflows: [] };
   const known = new Set(swept);
   const results = [];
   for (const repo of settings.repos) {
@@ -48,12 +46,12 @@ export async function autoApply(octokit, org, swept, config, { fetch = fetchSnap
       const snap = await fetch(octokit, org, repo);
       if (snap.repo?.status !== 200) throw new Error(`repo unreadable (${snap.repo?.status})`);
       const protectionConfig = mergePullRequestRules(getBranchProtectionConfig(snap.repo.body) || {});
-      const { evaluation, actions } = await enforce(octokit, org, protectionConfig, snap, stdForRun, {});
+      const { evaluation, actions } = await enforce(octokit, org, protectionConfig, snap, std);
       getLogger().info({ repo, scope: evaluation.scope, actions }, 'auto-apply: done');
       results.push({ repo, action: actions.length ? 'applied' : 'unchanged', scope: evaluation.scope, actions });
     } catch (err) {
       getLogger().error({ repo, err: err.message }, 'auto-apply: failed');
-      results.push({ repo, action: 'failed' });
+      results.push({ repo, action: 'failed', error: err.message });
     }
   }
   return results;

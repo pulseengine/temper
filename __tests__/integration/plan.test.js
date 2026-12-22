@@ -24,6 +24,7 @@ function fakeGitHub() {
       if (route === 'GET /repos/{owner}/{repo}') return { status: 200, data: repos.find((r) => r.name === p.repo) };
       if (route.endsWith('/rulesets') || route.endsWith('/labels') || route.endsWith('/pulls')) return { status: 200, data: [] };
       if (route.includes('/rules/branches/')) return { status: 200, data: [] };
+      if (route.endsWith('/protection')) throw Object.assign(new Error('Branch not protected'), { status: 404 });
       throw notFound();
     })
   };

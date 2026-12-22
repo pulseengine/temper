@@ -348,6 +348,7 @@ function registerApp(app, options = {}) {
         enqueueTask: getEnqueueTask(),
         skipBranchScopedWork: !branchReady
       });
+      if (!result.success) deferNewRepository(repository);
 
       if (repository.has_issues) {
         try {
@@ -1291,7 +1292,7 @@ function initPersistence() {
   }
 }
 
-/** Queue a repository created while the configuration was unusable. */
+/** Queue a new repository that could not be configured yet. */
 function deferNewRepository(repository) {
   const owner = repository?.owner?.login;
   if (!_taskStore || !owner) return;

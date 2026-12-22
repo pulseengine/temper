@@ -854,3 +854,29 @@ artifacts:
     links:
       - type: verifies
         target: REQ-067
+
+  - id: VER-064
+    type: verification
+    title: With 37 incomplete answers from GitHub temper writes nothing, and it weakens no ruleset
+    status: implemented
+    description: >
+      __tests__/integration/complete-read.test.js runs the real snapshot,
+      configure, enforce, plan, scoped-sync and org-sync code against a fake
+      GitHub. Each of 37 answers (errors, partial lists, full pages, empty or
+      contradictory answers) leaves no write through configureRepository and
+      enforceStandards. Whatever a ruleset holds beyond the standard is kept,
+      also when it was added after the snapshot or the plan. A check retired
+      on GitHub stays retired and one added back stays required, a rename
+      never drops the old name first, and the sync result counts the failed
+      repositories. Positive controls: a complete read, a new empty
+      repository, a fork, a private repository without the paid plan, an
+      unreadable organization ruleset, and the changes temper makes on
+      purpose. The follow-up of a new repository is tested in
+      config-strict.test.js.
+    fields:
+      method: automated-test
+      test-name: "REQ-068"
+      test-location: __tests__/integration/complete-read.test.js
+    links:
+      - type: verifies
+        target: REQ-068

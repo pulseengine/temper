@@ -182,13 +182,13 @@ describe('organization', () => {
       );
     });
 
-    it('logs warning when configureRepository returns failure', async () => {
+    it('logs a warning and is not a success when configureRepository fails', async () => {
       const repo = makeRepo();
       octokit.paginate.mockResolvedValue([repo]);
       configureRepository.mockResolvedValue({ success: false, error: 'Permission denied' });
 
       const result = await synchronizeAllRepositories(octokit, 'org');
-      expect(result.success).toBe(true);
+      expect(result).toMatchObject({ success: false, repositoriesFailed: 1 });
       expect(getLogger().warn).toHaveBeenCalledWith(
         expect.stringContaining('Failed to configure org/repo1: Permission denied')
       );

@@ -8,11 +8,12 @@ const noSleep = () => Promise.resolve();
 async function recordedWrites(repo) {
   const dry = createDryRunOctokit({ request: jest.fn() }, { minIntervalMs: 0, sleep: noSleep });
   const o = { owner: 'pulseengine', repo };
-  await dry.request('PATCH /repos/{owner}/{repo}', { ...o, allow_rebase_merge: false, allow_auto_merge: true });
+  await dry.request('PATCH /repos/{owner}/{repo}', { ...o, allow_rebase_merge: false });
   await dry.request('POST /repos/{owner}/{repo}/branches/{branch}/protection/enforce_admins', { ...o, branch: 'main' });
   await dry.request('POST /repos/{owner}/{repo}/branches/{branch}/protection/required_signatures', { ...o, branch: 'main' });
   await dry.request('POST /repos/{owner}/{repo}/rulesets', { ...o, name: 'temper-default-branch-protection', target: 'branch', rules: [] });
   await dry.request('PUT /repos/{owner}/{repo}/rulesets/{ruleset_id}', { ...o, ruleset_id: 77, name: 'old', target: 'branch', rules: [] });
+  dry.recordBase({ id: 77, name: 'old', target: 'branch', rules: [{ type: 'deletion' }] });
   await dry.request('POST /repos/{owner}/{repo}/rulesets', { ...o, name: 'temper-release-tags-immutable', target: 'tag', rules: [{ type: 'update' }] });
   await dry.request('POST /repos/{owner}/{repo}/rulesets', { ...o, name: 'temper-release-tags-create', target: 'tag', rules: [{ type: 'creation' }] });
   await dry.request('POST /repos/{owner}/{repo}/labels', { ...o, name: 'perennial', color: 'c5def5' });
@@ -72,11 +73,13 @@ describe('scopedSync', () => {
 
   it('replays each call as recorded: route template, path params and body', async () => {
     const planner = await stubPlanner(['sieve']);
-    const real = { request: jest.fn().mockResolvedValue({ status: 200, data: {} }) };
+    const real = { request: jest.fn().mockResolvedValue({ status: 200, data: { id: 77, name: 'old', target: 'branch', rules: [{ type: 'deletion' }] } }) };
     await scopedSync(real, 'pulseengine', { repos: ['sieve'], only: 'branch_ruleset,merge', planner });
     expect(real.request.mock.calls).toEqual([
-      ['PATCH /repos/{owner}/{repo}', { owner: 'pulseengine', repo: 'sieve', allow_rebase_merge: false, allow_auto_merge: true }],
+      ['PATCH /repos/{owner}/{repo}', { owner: 'pulseengine', repo: 'sieve', allow_rebase_merge: false }],
       ['POST /repos/{owner}/{repo}/rulesets', { owner: 'pulseengine', repo: 'sieve', name: 'temper-default-branch-protection', target: 'branch', rules: [] }],
+      // a ruleset is read again right before its PUT
+      ['GET /repos/{owner}/{repo}/rulesets/{ruleset_id}', { owner: 'pulseengine', repo: 'sieve', ruleset_id: 77 }],
       ['PUT /repos/{owner}/{repo}/rulesets/{ruleset_id}', { owner: 'pulseengine', repo: 'sieve', ruleset_id: 77, name: 'old', target: 'branch', rules: [] }]
     ]);
   });

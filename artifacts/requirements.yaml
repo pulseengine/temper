@@ -1280,6 +1280,41 @@ artifacts:
       - type: derives-from
         target: SC-012
 
+  - id: REQ-068
+    type: requirement
+    title: temper SHALL write a repository's rules only from a complete read of them, and SHALL never weaken a ruleset
+    status: implemented
+    release: v1.1.0
+    description: >
+      With standards enabled, temper checks before the first write that the
+      repository, its classic protection, the rules on its default branch and
+      every ruleset were read in full, and that the required checks agree
+      between them. Otherwise nothing is written and the result says what was
+      missing. Every ruleset update reads the ruleset again, keeps the further
+      settings of a rule temper configures, and is refused if it would take
+      away a ref, a rule, a required check or its app, strict or a review
+      setting. On purpose, bypass actors are removed and never added, checks
+      temper names itself are bound to its app, and strict goes where the
+      branch had a merge queue when temper read it. A person takes a rule out
+      on GitHub, and a sync keeps what it finds. A scoped sync updates a
+      ruleset only while it is the one it was planned for. GitHub has no
+      conditional ruleset update, so a change in the moment between the last
+      read and the write is not seen. If only that last read fails, that
+      ruleset is not written; what was written before stays. Forks,
+      report-only repositories and private repositories without the paid plan
+      get no rules, so theirs are not checked. A sync with a failed repository
+      is not reported as a success, and a new repository that could not be set
+      up is queued.
+    fields:
+      priority: must
+      category: functional
+      effect: behaviour
+    links:
+      - type: derives-from
+        target: SC-002
+      - type: derives-from
+        target: SC-010
+
   - id: DD-014
     type: design-decision
     title: The stub's runner selection is a plain allowlist of trusted events; everything else runs hosted

@@ -234,6 +234,7 @@ async function cmdSync(octokit, org, args = []) {
     console.log(ok(`  Synchronized ${result.repositoriesProcessed} repositories\n`));
   } else {
     console.error(err(`  Sync failed: ${result.error}\n`));
+    process.exitCode = 1;
   }
 }
 
@@ -294,6 +295,7 @@ async function cmdPlan(octokit, org, args) {
     `${plan.stats.live} live GET(s), ${plan.stats.cached} cached. Nothing was sent.`);
   if (flag(args, '--json')) fs.writeFileSync(flag(args, '--json'), JSON.stringify(plan, null, 2));
   if (args.includes('--fail-on-drift') && drifted > 0) process.exitCode = 3;
+  if (plan.results.some((r) => r.error)) process.exitCode = 1;
 }
 
 async function cmdAudit(org, args) {

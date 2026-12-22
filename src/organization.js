@@ -78,18 +78,26 @@ async function synchronizeAllRepositories(octokit, org) {
 
     const todo = selectSyncTargets(repos);
 
+    let repositoriesFailed = 0;
     await pLimitMap(todo, SYNC_CONCURRENCY, async (repo) => {
       getLogger().info(`Processing repository: ${repo.full_name}`);
       const configResult = await configureRepository(octokit, repo);
       if (!configResult.success) {
+        repositoriesFailed += 1;
         getLogger().warn(`⚠️  Failed to configure ${repo.full_name}: ${configResult.error}`);
       } else {
         getLogger().info(`✅ Synchronized ${repo.full_name}`);
       }
     });
 
+    if (repositoriesFailed > 0) {
+      // Counts only: the answer can land in a public comment, names stay in the log.
+      const error = `${repositoriesFailed} of ${todo.length} repositories could not be synchronized; the reasons are in temper's log`;
+      getLogger().error(`❌ Synchronization of ${org}: ${error}`);
+      return { success: false, error, repositoriesProcessed: repos.length, repositoriesFailed };
+    }
     getLogger().info(`✅ Completed synchronization for organization: ${org}`);
-    return { success: true, repositoriesProcessed: repos.length };
+    return { success: true, repositoriesProcessed: repos.length, repositoriesFailed };
   } catch (error) {
     getLogger().error(`❌ Error synchronizing repositories:`, error.message);
     return { success: false, error: error.message };

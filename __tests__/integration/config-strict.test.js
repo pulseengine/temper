@@ -209,6 +209,26 @@ describe('REQ-067: temper tries again', () => {
   });
 });
 
+describe('REQ-068: a new repository that could not be set up', () => {
+  it('is queued; one that was set up is not', async () => {
+    jest.useFakeTimers();
+    try {
+      load('');
+      repair();
+      retryConfig();
+      startWhenConfigured({}, { start: jest.fn(), retryMs: 1000 });
+      const key = 'reconcile-repo:acme/new:77';
+      store.enqueue.mockClear();
+      await send(handlersOf(), 'repository.created', kit());
+      expect(store.enqueue.mock.calls.some((c) => c[1] === key)).toBe(false);
+      const failing = kit();
+      failing.request.mockRejectedValue(Object.assign(new Error('HTTP 502'), { status: 502 }));
+      await send(handlersOf(), 'repository.created', failing);
+      expect(store.enqueue).toHaveBeenCalledWith('reconcile-repo', key, { owner: 'acme', repo: 'new' });
+    } finally { jest.useRealTimers(); }
+  });
+});
+
 describe('REQ-067: the real start', () => {
   it('registerApp waits, then runs the queue once with the same store; a repository of another organization is skipped', async () => {
     const env = { NODE_ENV: process.env.NODE_ENV, JEST_WORKER_ID: process.env.JEST_WORKER_ID };
