@@ -9,7 +9,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import { getConfig } from './config.js';
+import { assertConfigUsable, getConfig } from './config.js';
 import { configureRepository } from './repository.js';
 import { selectSyncTargets } from './organization.js';
 import { createDryRunOctokit } from './dry-run.js';
@@ -25,6 +25,7 @@ import { getStandards, fetchSnapshot, evaluateRepo, hasDrift, loadSnapshotDir } 
  * @param {object} [opts.dryOctokit] - inject (tests)
  */
 export async function planOrg(realOctokit, org, { repos = null, cacheDir = null, minIntervalMs = 1000, dryOctokit } = {}) {
+  assertConfigUsable();
   const dry = dryOctokit || createDryRunOctokit(realOctokit, { cacheDir, minIntervalMs });
   const std = getStandards(getConfig());
   const all = await dry.paginate('GET /orgs/{org}/repos', { org, type: 'all', per_page: 100 });

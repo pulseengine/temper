@@ -16,6 +16,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -47,7 +48,7 @@ jobs:
           # Planted control: the same check on an index without one lock must fail.
           export GIT_INDEX_FILE="$RUNNER_TEMP/planted.index"
           cp "$(git rev-parse --git-dir)/index" "$GIT_INDEX_FILE"
-          git rm -q --cached tools/self-update/Cargo.lock
+          git rm -q --cached triage/Cargo.lock
           if check >/dev/null; then echo "planted missing lock was not caught"; exit 1; fi
       - name: pnpm-lock.yaml (Bazel's npm lock) matches package.json and is audited
         run: |
@@ -79,8 +80,6 @@ jobs:
           if cargo deny --manifest-path "$p/Cargo.toml" --locked check advisories; then
             echo "planted advisory was not caught"; exit 1
           fi
-      - name: tools/self-update builds from its lock
-        run: cargo build --locked --manifest-path tools/self-update/Cargo.toml
       - name: Upload coverage
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -90,6 +89,7 @@ jobs:
 
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -105,6 +105,7 @@ jobs:
   # the sums check install.sh, and only then does a shell read it.
   rivet:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       VARVE_VERSION: v0.47.0
     steps:
@@ -147,6 +148,7 @@ jobs:
   # own diff — temper is the first repo the check gates.
   hostname-scan:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -178,6 +180,7 @@ jobs:
   # its self-test (a fail-open detector must be caught) and the 3.9 floor.
   gate-probe:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -196,6 +199,7 @@ jobs:
   # controls. Hosted on purpose: this workflow runs on pull requests.
   triage:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: triage
@@ -270,6 +274,7 @@ jobs:
   # scoring 1.0 against itself (fails closed if data or matcher drift).
   review-bench:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: eval/review-bench/revmatch
@@ -313,6 +318,7 @@ jobs:
   # same smoke cases as wasmtime. Owner, 2026-11-27: run what we build.
   readme-blocks-kiln:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     env:
       VARVE_VERSION: v0.47.0
     steps:
@@ -360,6 +366,7 @@ jobs:
 
   ci:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
@@ -374,6 +381,7 @@ jobs:
 
   sbom:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     needs: [test, lint]
     if: github.ref == 'refs/heads/main'
     permissions:
@@ -399,6 +407,7 @@ jobs:
   # downstream attestation verifiers).
   provenance:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     needs: [test, lint]
     if: github.ref == 'refs/heads/main'
     permissions:

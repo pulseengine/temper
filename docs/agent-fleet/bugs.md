@@ -153,6 +153,8 @@ guard.
 - **Fix:** standard `isProcessed`/`markProcessed` pattern at handler entry.
 
 ### 14. Self-update: no signature verification, no rollback
+**Resolved in v1.1.0: self-update was removed (REQ-001).**
+
 `src/self-update.js:6-28` spawns `tools/self-update/target/release/temper-self-update`
 inheriting full env (line 21, `...process.env` leaks all secrets to child).
 No SHA / signature check on the binary. `git reset --hard origin/main` is not

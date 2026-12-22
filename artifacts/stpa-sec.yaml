@@ -2,10 +2,10 @@
 # soundness review the same day. Status draft until a maintainer reviews it.
 #
 # temper is a GitHub App holding org-wide write on repository settings,
-# branch protection, contents and pull requests. It redeploys itself on every
-# push to a repo named like its own (src/app.js push handler ->
-# src/self-update.js -> tools/self-update). What temper gets wrong, it gets
-# wrong in every repository at once.
+# branch protection, contents and pull requests. What temper gets wrong, it
+# gets wrong in every repository at once. Until v1.1.0 it could also redeploy
+# itself on a push (src/self-update.js, tools/self-update); that path was
+# removed, and the entries about it say so.
 #
 # Attacker model:
 #   external-network  any GitHub user who can open a PR (incl. from a fork),
@@ -99,6 +99,8 @@ artifacts:
     title: The running temper is a commit that no required gate has passed
     status: draft
     description: >
+      Removed in v1.1.0: temper has no self-update path any more.
+      Kept as the record of why. Before that:
       The push handler gates only on self_update.enabled, repository.name and
       ref (src/app.js:1074-1080); the updater hard-resets to whatever
       origin/main is at that moment (tools/self-update/src/main.rs:47), not
@@ -151,6 +153,7 @@ artifacts:
     title: temper's authorization predicate admits principals outside the authorized set
     status: draft
     description: >
+      Closed in v1.1.0 (src/authorization.js). Before that:
       The allowlist check passes everyone when allowed_command_users is empty
       (src/app.js:93, :395, :517), config parse failure yields config = {}
       (src/config.js:76-78), the issue-form ChatOps path checks no org
@@ -171,9 +174,8 @@ artifacts:
     status: draft
     description: >
       rivet runs over a PR's rivet.yaml with temper's full environment
-      (src/rivet-oracle.js:35, no env option); the updater inherits
-      process.env (src/self-update.js:20-24) and runs npm ci lifecycle
-      scripts (main.rs:78) and cargo build scripts (main.rs:61).
+      (src/rivet-oracle.js:35, no env option); until v1.1.0 removed
+      self-update, the updater also ran npm and cargo build scripts with it.
     fields:
       cia-impact: [confidentiality, integrity]
       severity: critical
@@ -418,6 +420,8 @@ artifacts:
     title: temper self-update binary
     status: draft
     description: >
+      Removed in v1.1.0: temper has no self-update path any more.
+      Kept as the record of why. Before that:
       Detached process running git fetch/reset, cargo build, npm ci and a pm2
       restart. stdio is ignored (src/self-update.js:19); no health check or
       rollback after deploy.
@@ -924,6 +928,8 @@ artifacts:
     title: Dependabot PR to temper is auto-merged, deployed, and its install script takes the private key
     status: draft
     description: >
+      Removed in v1.1.0: temper has no self-update path any more.
+      Kept as the record of why. Before that:
       1. A compromised npm package version is published. 2. Dependabot opens
       a bump PR in temper. 3. temper enables auto-merge on its own bot PR;
       no required checks on main (#76), or CI passes because install scripts
@@ -975,6 +981,7 @@ artifacts:
     title: Empty allowlist after a bad config edit admits any org member to ChatOps
     status: draft
     description: >
+      Closed in v1.1.0 (src/authorization.js). Before that:
       1. A config.yml edit fails to parse; config becomes {}. 2.
       allowed_command_users is []. 3. The check `length === 0 ||
       includes(login)` passes everyone. 4. A low-privilege org member runs a

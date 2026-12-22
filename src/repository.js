@@ -7,7 +7,9 @@ import {
   mergePullRequestRules,
   getTargetIssueLabels,
   getRulesetConfig,
-  isControlSurfaceRepo
+  isControlSurfaceRepo,
+  configProblem,
+  assertConfigUsable
 } from './config.js';
 import { applyBranchProtection } from './branch-protection.js';
 import { applyRulesetFromBranchProtection } from './rulesets.js';
@@ -100,6 +102,7 @@ async function configureRepository(
   maybeRepo,
   { enqueueTask, skipBranchScopedWork = false } = {}
 ) {
+  if (configProblem()) return { success: false, error: `Nothing changed: ${configProblem()}` };
   const config = getConfig();
   const repoInfo = normalizeRepoInput(repoOrOwner, maybeRepo);
   const owner = repoInfo.owner.login;
@@ -224,6 +227,7 @@ async function configureRepository(
  * dependabot or file pushes. Used by the stub reconcile (stub-reconcile.js).
  */
 async function reconcileStandards(octokit, repoInfo) {
+  assertConfigUsable();
   const config = getConfig();
   const owner = repoInfo.owner.login;
   const repo = repoInfo.name;

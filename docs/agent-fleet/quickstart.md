@@ -9,8 +9,8 @@ Probot v14 (Node.js, ESM) GitHub App that hardens `pulseengine` org repos to a
 declarative `config.yml`. Reacts to `repository.created`, `issue_comment.created`,
 `issues.opened`, `pull_request.{opened,closed}`, and `push`. Persists state to
 SQLite (`data/tasks.db`, `data/dedup.db`). Runs a 5-minute scheduler tick.
-Deployed on a single Netcup VPS (3.8 GB RAM, 2 cores, no swap) under PM2 with
-self-update on `push` to `main`. Talks to a local Ollama
+Deployed on a single Netcup VPS (3.8 GB RAM, 2 cores, no swap) by commit; temper
+never updates itself. Talks to a local Ollama
 (`qwen2.5-coder:3b`) for AI code review on PRs, and to a `rivet` CLI for
 mechanical traceability oracle on `pulseengine/rivet`-instrumented repos.
 

@@ -126,7 +126,10 @@ describe('reconcileStub: the task applies the standard only to a verified, templ
   it('negative controls: each failed condition refuses and applies nothing', async () => {
     const cases = [
       [kit(), { std: on({ stub_reconcile: false }) }, 'off'],
-      [kit(), { allowedUsers: [] }, 'allowed_command_users is empty'],
+      [kit(), { allowedUsers: [] }, 'no usable allowed_command_users'],
+      [kit(), { allowedUsers: undefined }, 'no usable allowed_command_users'],
+      [kit(), { allowedUsers: 'avrabe' }, 'no usable allowed_command_users'],
+      [kit(), { allowedUsers: ['avrabe', 7] }, 'no usable allowed_command_users'],
       [kit({ commit: null }), {}, 'unreadable'],
       [kit({ commit: { author: { login: 'avrabe' }, committer: { login: 'avrabe' }, commit: { verification: { verified: false } } } }), {}, 'not verified'],
       [kit({ commit: { author: { login: 'someone' }, committer: { login: 'someone' }, commit: { verification: { verified: true } } } }), {}, 'not committed by an allowed user'],

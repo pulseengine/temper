@@ -99,6 +99,12 @@ import { getLogger, setLogger } from '../../src/logger.js';
 // Helpers
 // ---------------------------------------------------------------------------
 
+// Commands need a usable allowlist (REQ-022), so the fixtures' senders are on
+// one unless a test sets its own. Refusals are tested in authorization.test.js.
+function setTestConfig(config) {
+  _setConfigForTesting({ allowed_command_users: ['avrabe', 'someuser', 'regularuser'], ...config });
+}
+
 /**
  * Register the app, capture the event handlers and route handlers, and return
  * them for the tests to invoke directly.
@@ -255,11 +261,11 @@ describe('app', () => {
       signedCommitCount: 0
     });
     reviewPullRequest.mockResolvedValue({ success: true });
-    _setConfigForTesting({});
+    setTestConfig({});
   });
 
   afterEach(() => {
-    _setConfigForTesting({});
+    setTestConfig({});
   });
 
   // =========================================================================
@@ -297,13 +303,13 @@ describe('app', () => {
             default_branch: 'main',
             owner: { login: 'pulseengine' }
           },
-          sender: { login: sender }
+          sender: { login: sender, type: sender.endsWith('[bot]') ? 'Bot' : 'User' }
         }
       };
     }
 
     beforeEach(() => {
-      _setConfigForTesting({
+      setTestConfig({
         auto_merge: { enabled: true, on_dependabot: true, on_bot_users: ['thrum'], merge_method: 'squash' }
       });
     });
@@ -359,7 +365,7 @@ describe('app', () => {
       // change how it is treated.
       const { handlers } = setupApp();
       const ctx = prOpenedContext({
-        sender: 'thrum',
+        sender: 'thrum[bot]',
         title: 'bump something from 1.0.0 to 2.0.0'
       });
       await handlers['pull_request.opened'](ctx);
@@ -388,7 +394,7 @@ describe('app', () => {
     it('does NOT arm a configured bot user PR that changes a release workflow', async () => {
       const { handlers } = setupApp();
       const ctx = prOpenedContext({
-        sender: 'thrum', title: 'ci: tidy', files: [{ filename: '.github/workflows/release-npm.yml' }]
+        sender: 'thrum[bot]', title: 'ci: tidy', files: [{ filename: '.github/workflows/release-npm.yml' }]
       });
       await handlers['pull_request.opened'](ctx);
       expect(ctx.octokit.graphql).not.toHaveBeenCalled();
@@ -477,11 +483,11 @@ describe('app', () => {
     const bump = 'build(deps): bump flate2 from 1.1.9 to 1.1.10';
 
     it('arms nothing and posts nothing in a repo listed in skip_repos', async () => {
-      _setConfigForTesting({
+      setTestConfig({
         auto_merge: { enabled: true, on_dependabot: true, on_bot_users: ['thrum'], merge_method: 'squash', skip_repos: ['rivet', 'varve'] }
       });
       const { handlers } = setupApp();
-      for (const [sender, title] of [['dependabot[bot]', bump], ['dependabot[bot]', 'build(deps): bump x from 1.0.0 to 2.0.0'], ['thrum', 'chore: sync']]) {
+      for (const [sender, title] of [['dependabot[bot]', bump], ['dependabot[bot]', 'build(deps): bump x from 1.0.0 to 2.0.0'], ['thrum[bot]', 'chore: sync']]) {
         const ctx = prOpenedContext({ sender, title });
         await handlers['pull_request.opened'](ctx);
         expect(ctx.octokit.graphql).not.toHaveBeenCalled();
@@ -490,7 +496,7 @@ describe('app', () => {
     });
 
     it('still arms in a repo not listed in skip_repos', async () => {
-      _setConfigForTesting({
+      setTestConfig({
         auto_merge: { enabled: true, on_dependabot: true, merge_method: 'squash', skip_repos: ['rivet'] }
       });
       const { handlers } = setupApp();
@@ -509,7 +515,7 @@ describe('app', () => {
 
     it('does NOT arm when a required_status_checks rule lists no checks', async () => {
       const { handlers } = setupApp();
-      const ctx = prOpenedContext({ sender: 'thrum', title: 'chore: sync',
+      const ctx = prOpenedContext({ sender: 'thrum[bot]', title: 'chore: sync',
         rules: [{ type: 'required_status_checks', parameters: { required_status_checks: [] } }] });
       await handlers['pull_request.opened'](ctx);
       expect(ctx.octokit.graphql).not.toHaveBeenCalled();
@@ -578,7 +584,7 @@ describe('app', () => {
     }
 
     it('honours commands from the designated chatops repo', async () => {
-      _setConfigForTesting({
+      setTestConfig({
         chatops_repo: { enabled: true, repo: 'pulseengine/temper-ops' },
         allowed_command_users: ['avrabe']
       });
@@ -591,7 +597,7 @@ describe('app', () => {
     });
 
     it('silently ignores slash commands from any other repo', async () => {
-      _setConfigForTesting({
+      setTestConfig({
         chatops_repo: { enabled: true, repo: 'pulseengine/temper-ops' },
         allowed_command_users: ['avrabe']
       });
@@ -606,7 +612,7 @@ describe('app', () => {
     });
 
     it('does not gate non-command comments (only / triggers are gated)', async () => {
-      _setConfigForTesting({
+      setTestConfig({
         chatops_repo: { enabled: true, repo: 'pulseengine/temper-ops' }
       });
       const { handlers } = setupApp();
@@ -619,7 +625,7 @@ describe('app', () => {
     });
 
     it('falls back to honouring all repos when chatops_repo is disabled (legacy default)', async () => {
-      _setConfigForTesting({
+      setTestConfig({
         allowed_command_users: ['avrabe']
       });
       const { handlers } = setupApp();
@@ -669,7 +675,7 @@ describe('app', () => {
     });
 
     it('ignores issues when controller_repo is disabled', async () => {
-      _setConfigForTesting({});
+      setTestConfig({});
       const { handlers } = setupApp();
       const context = createIssueOpenedContext();
       await handlers['issues.opened'](context);
@@ -677,7 +683,7 @@ describe('app', () => {
     });
 
     it('ignores issues filed in a non-controller repo', async () => {
-      _setConfigForTesting({
+      setTestConfig({
         controller_repo: { enabled: true, repo: 'pulseengine/repo-requests', label: 'repo-request' }
       });
       const { handlers } = setupApp();
@@ -689,7 +695,7 @@ describe('app', () => {
     });
 
     it('ignores issues that lack the configured label', async () => {
-      _setConfigForTesting({
+      setTestConfig({
         controller_repo: { enabled: true, repo: 'pulseengine/repo-requests', label: 'repo-request' }
       });
       const { handlers } = setupApp();
@@ -699,7 +705,7 @@ describe('app', () => {
     });
 
     it('rejects invalid form bodies with a comment', async () => {
-      _setConfigForTesting({
+      setTestConfig({
         controller_repo: { enabled: true, repo: 'pulseengine/repo-requests', label: 'repo-request' }
       });
       const { handlers } = setupApp();
@@ -712,7 +718,7 @@ describe('app', () => {
     });
 
     it('warns when task store is unavailable (instead of silently dropping the request)', async () => {
-      _setConfigForTesting({
+      setTestConfig({
         controller_repo: { enabled: true, repo: 'pulseengine/repo-requests', label: 'repo-request' }
       });
       const { handlers } = setupApp();
@@ -725,7 +731,7 @@ describe('app', () => {
     // Bug #6: a reply that throws must still mark the delivery, or a Probot
     // redelivery posts it again.
     it('marks the delivery processed even when a reply throws', async () => {
-      _setConfigForTesting({
+      setTestConfig({
         controller_repo: { enabled: true, repo: 'pulseengine/repo-requests', label: 'repo-request' }
       });
       const { handlers } = setupApp();
@@ -739,7 +745,7 @@ describe('app', () => {
 
     // Bug #4 — auth gate before provisioning
     it('rejects sender not in allowed_command_users with a comment', async () => {
-      _setConfigForTesting({
+      setTestConfig({
         allowed_command_users: ['avrabe'],
         controller_repo: { enabled: true, repo: 'pulseengine/repo-requests', label: 'repo-request' }
       });
@@ -755,7 +761,7 @@ describe('app', () => {
     });
 
     it('rejects sender who fails the org-membership check', async () => {
-      _setConfigForTesting({
+      setTestConfig({
         controller_repo: { enabled: true, repo: 'pulseengine/repo-requests', label: 'repo-request' }
       });
       checkOrganizationMembership.mockResolvedValue(false);
@@ -795,7 +801,7 @@ describe('app', () => {
     }
 
     beforeEach(() => {
-      _setConfigForTesting({
+      setTestConfig({
         organization: 'pulseengine',
         chatops_repo: { enabled: true, repo: 'pulseengine/temper-ops' },
         allowed_command_users: ['avrabe']
@@ -872,7 +878,7 @@ describe('app', () => {
     });
 
     it('rejects ChatOps from a non-allowed user', async () => {
-      _setConfigForTesting({
+      setTestConfig({
         organization: 'pulseengine',
         chatops_repo: { enabled: true, repo: 'pulseengine/temper-ops' },
         allowed_command_users: ['someone-else']
@@ -888,7 +894,7 @@ describe('app', () => {
     });
 
     it('falls through to controller_repo provisioning when no chatops label', async () => {
-      _setConfigForTesting({
+      setTestConfig({
         organization: 'pulseengine',
         chatops_repo: { enabled: true, repo: 'pulseengine/temper-ops' },
         controller_repo: { enabled: true, repo: 'pulseengine/temper-ops', label: 'repo-request' }
@@ -1016,7 +1022,7 @@ describe('app', () => {
     });
 
     it('pull_request.synchronize re-runs reviewPullRequest when ai_review enabled', async () => {
-      _setConfigForTesting({ ai_review: { enabled: true } });
+      setTestConfig({ ai_review: { enabled: true } });
       reviewPullRequest.mockResolvedValue({ success: true });
       const { handlers } = setupApp();
 
@@ -1046,7 +1052,7 @@ describe('app', () => {
       [{ ai_review: { enabled: false }, rivet_oracle: { enabled: true, binary_path: 'data/rivet/rivet' } }, 1],
       [{ ai_review: { enabled: false }, rivet_oracle: { enabled: false, binary_path: 'data/rivet/rivet' } }, 0]
     ])('pull_request.synchronize reviews when only the oracle is on (%j -> %i call)', async (cfg, calls) => {
-      _setConfigForTesting(cfg);
+      setTestConfig(cfg);
       reviewPullRequest.mockClear();
       reviewPullRequest.mockResolvedValue({ success: true });
       const { handlers } = setupApp();
@@ -1066,7 +1072,7 @@ describe('app', () => {
     // review or the dependabot enqueue.
     it.each(['pull_request.opened', 'pull_request.reopened', 'pull_request.synchronize'])(
       '%s skips a duplicate delivery and marks a completed one', async (event) => {
-        _setConfigForTesting({ ai_review: { enabled: true } });
+        setTestConfig({ ai_review: { enabled: true } });
         reviewPullRequest.mockClear();
         reviewPullRequest.mockResolvedValue({ success: true });
         const { handlers } = setupApp();
@@ -1093,7 +1099,7 @@ describe('app', () => {
       });
 
     it('pull_request.synchronize skips review for bot-authored PRs', async () => {
-      _setConfigForTesting({ ai_review: { enabled: true } });
+      setTestConfig({ ai_review: { enabled: true } });
       reviewPullRequest.mockClear();
       const { handlers } = setupApp();
 
@@ -1102,7 +1108,7 @@ describe('app', () => {
         log: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
         octokit: createMockOctokit(),
         payload: {
-          pull_request: { number: 100, node_id: 'PR_100', user: { login: 'dependabot[bot]' } },
+          pull_request: { number: 100, node_id: 'PR_100', user: { login: 'dependabot[bot]', type: 'Bot' } },
           repository: { name: 'rivet', owner: { login: 'pulseengine' }, default_branch: 'main' }
         }
       };
@@ -1113,7 +1119,7 @@ describe('app', () => {
     });
 
     it('pull_request.reopened runs the same opened path (review + dependabot check)', async () => {
-      _setConfigForTesting({ ai_review: { enabled: true } });
+      setTestConfig({ ai_review: { enabled: true } });
       reviewPullRequest.mockClear();
       reviewPullRequest.mockResolvedValue({ success: true });
       const { handlers } = setupApp();
@@ -1150,7 +1156,7 @@ describe('app', () => {
     });
 
 it('health endpoint shows the model review as off, with its reason (temper#92)', () => {
-  _setConfigForTesting({ ai_review: { enabled: false, off_reason: 'temper#92: no local model met the bar' } });
+  setTestConfig({ ai_review: { enabled: false, off_reason: 'temper#92: no local model met the bar' } });
   const { routeHandlers } = setupApp();
   const mockRes = { status: jest.fn().mockReturnThis(), json: jest.fn() };
   routeHandlers['/health']({}, mockRes);
@@ -1359,7 +1365,7 @@ it('health endpoint includes queue stats', () => {
     });
 
     it('passes skipBranchScopedWork=true when default branch never appears', async () => {
-      _setConfigForTesting({ organization: 'pulseengine' });
+      setTestConfig({ organization: 'pulseengine' });
       configureRepository.mockResolvedValue({ success: true, partial: true });
       const { handlers } = setupApp();
       const context = createRepoCreatedContext();
@@ -1378,7 +1384,7 @@ it('health endpoint includes queue stats', () => {
     });
 
     it('configures matching org repo and creates success issue', async () => {
-      _setConfigForTesting({ organization: 'pulseengine' });
+      setTestConfig({ organization: 'pulseengine' });
       configureRepository.mockResolvedValue({ success: true });
       const { handlers } = setupApp();
       const context = createRepoCreatedContext();
@@ -1404,7 +1410,7 @@ it('health endpoint includes queue stats', () => {
     });
 
     it('creates failure issue when configureRepository fails', async () => {
-      _setConfigForTesting({ organization: 'pulseengine' });
+      setTestConfig({ organization: 'pulseengine' });
       configureRepository.mockResolvedValue({ success: false, error: 'API timeout' });
       const { handlers } = setupApp();
       const context = createRepoCreatedContext();
@@ -1415,7 +1421,7 @@ it('health endpoint includes queue stats', () => {
     });
 
     it('skips issue creation when has_issues is false', async () => {
-      _setConfigForTesting({ organization: 'pulseengine' });
+      setTestConfig({ organization: 'pulseengine' });
       const { handlers } = setupApp();
       const context = createRepoCreatedContext({
         repository: { has_issues: false }
@@ -1427,7 +1433,7 @@ it('health endpoint includes queue stats', () => {
     });
 
     it('skips configuration when org does not match', async () => {
-      _setConfigForTesting({ organization: 'pulseengine' });
+      setTestConfig({ organization: 'pulseengine' });
       const { handlers } = setupApp();
       const context = createRepoCreatedContext({
         organization: { login: 'other-org' },
@@ -1456,7 +1462,7 @@ it('health endpoint includes queue stats', () => {
     it('skips when no config org or env var is set', async () => {
       const origOrg = process.env.ORGANIZATION;
       delete process.env.ORGANIZATION;
-      _setConfigForTesting({});
+      setTestConfig({});
       const { handlers } = setupApp();
       const context = createRepoCreatedContext();
       await handlers['repository.created'](context);
@@ -1466,7 +1472,7 @@ it('health endpoint includes queue stats', () => {
     });
 
     it('uses repository.owner.login when organization is missing', async () => {
-      _setConfigForTesting({ organization: 'pulseengine' });
+      setTestConfig({ organization: 'pulseengine' });
       const { handlers } = setupApp();
       const context = createRepoCreatedContext();
       // Remove organization from payload
@@ -1477,7 +1483,7 @@ it('health endpoint includes queue stats', () => {
     });
 
     it('marks delivery as processed', async () => {
-      _setConfigForTesting({ organization: 'pulseengine' });
+      setTestConfig({ organization: 'pulseengine' });
       const { handlers } = setupApp();
       const context = createRepoCreatedContext();
       await handlers['repository.created'](context);
@@ -1644,7 +1650,7 @@ it('health endpoint includes queue stats', () => {
       });
 
       it('marks processed when rejected for not being an allowed user', async () => {
-        _setConfigForTesting({ allowed_command_users: ['someone-else'] });
+        setTestConfig({ allowed_command_users: ['someone-else'] });
         const { handlers } = setupApp();
         const context = createIssueCommentContext('/configure-repo');
         await handlers['issue_comment.created'](context);
@@ -1680,7 +1686,7 @@ it('health endpoint includes queue stats', () => {
       });
 
       it('uses config organization when set', async () => {
-        _setConfigForTesting({ organization: 'config-org' });
+        setTestConfig({ organization: 'config-org' });
         const { handlers } = setupApp();
         const context = createIssueCommentContext('/sync-all-repos');
         await handlers['issue_comment.created'](context);
@@ -1973,7 +1979,7 @@ it('health endpoint includes queue stats', () => {
       });
 
       it('uses config organization when set', async () => {
-        _setConfigForTesting({ organization: 'config-org' });
+        setTestConfig({ organization: 'config-org' });
         const { handlers } = setupApp();
         const context = createIssueCommentContext('/analyze-org');
         await handlers['issue_comment.created'](context);
@@ -2108,7 +2114,7 @@ it('health endpoint includes queue stats', () => {
     // -----------------------------------------------------------------------
     describe('/allow-merge-commit', () => {
       it('temporarily allows merge commits and posts success comment', async () => {
-        _setConfigForTesting({ signed_commit_strategy: { admin_users: [] } });
+        setTestConfig({ signed_commit_strategy: { admin_users: [] } });
         handleSignedCommitMerge.mockResolvedValue({
           success: true,
           action: 'temporarily_allowed_merge_commits',
@@ -2133,7 +2139,7 @@ it('health endpoint includes queue stats', () => {
       });
 
       it('posts info comment for other successful actions', async () => {
-        _setConfigForTesting({ signed_commit_strategy: {} });
+        setTestConfig({ signed_commit_strategy: {} });
         handleSignedCommitMerge.mockResolvedValue({
           success: true,
           action: 'no_change_needed',
@@ -2150,7 +2156,7 @@ it('health endpoint includes queue stats', () => {
       });
 
       it('posts error comment when handleSignedCommitMerge fails', async () => {
-        _setConfigForTesting({ signed_commit_strategy: {} });
+        setTestConfig({ signed_commit_strategy: {} });
         handleSignedCommitMerge.mockResolvedValue({ success: false, error: 'API failure' });
         const { handlers } = setupApp();
         const context = createIssueCommentContext('/allow-merge-commit');
@@ -2161,7 +2167,7 @@ it('health endpoint includes queue stats', () => {
       });
 
       it('rejects unauthorized admin users', async () => {
-        _setConfigForTesting({ signed_commit_strategy: { admin_users: ['admin1', 'admin2'] } });
+        setTestConfig({ signed_commit_strategy: { admin_users: ['admin1', 'admin2'] } });
         const { handlers } = setupApp();
         const context = createIssueCommentContext('/allow-merge-commit', {
           sender: { login: 'regularuser' }
@@ -2174,7 +2180,7 @@ it('health endpoint includes queue stats', () => {
       });
 
       it('allows admin users from the config list', async () => {
-        _setConfigForTesting({ signed_commit_strategy: { admin_users: ['admin1', 'someuser'] } });
+        setTestConfig({ signed_commit_strategy: { admin_users: ['admin1', 'someuser'] } });
         const { handlers } = setupApp();
         const context = createIssueCommentContext('/allow-merge-commit');
         await handlers['issue_comment.created'](context);
@@ -2183,7 +2189,7 @@ it('health endpoint includes queue stats', () => {
       });
 
       it('allows all users when admin_users list is empty', async () => {
-        _setConfigForTesting({ signed_commit_strategy: { admin_users: [] } });
+        setTestConfig({ signed_commit_strategy: { admin_users: [] } });
         const { handlers } = setupApp();
         const context = createIssueCommentContext('/allow-merge-commit');
         await handlers['issue_comment.created'](context);
@@ -2192,7 +2198,7 @@ it('health endpoint includes queue stats', () => {
       });
 
       it('allows all users when admin_users is not defined', async () => {
-        _setConfigForTesting({ signed_commit_strategy: {} });
+        setTestConfig({ signed_commit_strategy: {} });
         const { handlers } = setupApp();
         const context = createIssueCommentContext('/allow-merge-commit');
         await handlers['issue_comment.created'](context);
@@ -2202,7 +2208,7 @@ it('health endpoint includes queue stats', () => {
 
       it('rejects non-members before admin check', async () => {
         checkOrganizationMembership.mockResolvedValue(false);
-        _setConfigForTesting({ signed_commit_strategy: { admin_users: ['someuser'] } });
+        setTestConfig({ signed_commit_strategy: { admin_users: ['someuser'] } });
         const { handlers } = setupApp();
         const context = createIssueCommentContext('/allow-merge-commit');
         await handlers['issue_comment.created'](context);
@@ -2211,7 +2217,7 @@ it('health endpoint includes queue stats', () => {
       });
 
       it('does not mark processed when deliveryId is absent', async () => {
-        _setConfigForTesting({ signed_commit_strategy: {} });
+        setTestConfig({ signed_commit_strategy: {} });
         const { handlers } = setupApp();
         const context = createIssueCommentContext('/allow-merge-commit', { id: undefined });
         await handlers['issue_comment.created'](context);

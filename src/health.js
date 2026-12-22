@@ -35,6 +35,7 @@ const SCHEDULER_STALE_FACTOR = 2; // a tick should land within 2× the
  * @param {object} probes
  * @param {object} [probes.scheduler] - { isRunning(), getLastTickAt(), getIntervalMs() }
  * @param {object} [probes.kv] - { ping() } — typically the dedup KV store
+ * @param {string|null} [probes.configProblem] - configProblem(); null when usable
  * @param {string} [probes.dataDir] - filesystem path checked for free space
  * @returns {{
  *   ok: boolean,
@@ -46,6 +47,13 @@ export function evaluateHealth(probes = {}) {
   const checks = {};
   let unhealthy = false;
   let degraded = false;
+
+  // 0. Configuration: without a usable one temper changes nothing (REQ-067) --
+  if (probes.configProblem !== undefined) {
+    const ok = probes.configProblem === null;
+    checks.config = { ok, status: ok ? 'ok' : 'fail', ...(ok ? {} : { detail: probes.configProblem }) };
+    if (!ok) unhealthy = true;
+  }
 
   // 1. Scheduler tick freshness ---------------------------------------------
   if (probes.scheduler) {

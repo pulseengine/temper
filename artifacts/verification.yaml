@@ -774,3 +774,83 @@ artifacts:
     links:
       - type: verifies
         target: REQ-066
+
+  - id: VER-060
+    type: verification
+    title: Every command path refuses without a usable allowlist, and only the named App counts as a bot
+    status: implemented
+    description: >
+      __tests__/integration/authorization.test.js drives a slash command, a
+      ChatOps issue form and a provisioning request through the registered
+      handlers with allowed_command_users missing, empty, null, a bare string,
+      a mapping, and lists with a non-string or a blank; each is refused. A
+      member not on the list and a listed non-member are refused too, and a
+      listed member still runs. Auto-merge is not armed for a person named
+      like the configured bot, for a bot login with account type User, or for
+      a sender without a type; it is armed for the App and for Dependabot.
+      Red first: on 6f922c9 26 of the 35 tests fail.
+    fields:
+      method: automated-test
+      test-name: "REQ-022"
+      test-location: __tests__/integration/authorization.test.js
+    links:
+      - type: verifies
+        target: REQ-022
+
+  - id: VER-061
+    type: verification
+    title: A push to temper's main starts no process, and the shipped config has no self_update block
+    status: implemented
+    description: >
+      __tests__/integration/no-self-update.test.js sends a push event for
+      refs/heads/main of pulseengine/temper through the registered handler
+      with a leftover self_update block that is enabled, and expects no child
+      process. A second test reads config.yml. Red first: both fail on 6f922c9.
+    fields:
+      method: automated-test
+      test-name: "REQ-001"
+      test-location: __tests__/integration/no-self-update.test.js
+    links:
+      - type: verifies
+        target: REQ-001
+      - type: verifies
+        target: REQ-023
+
+  - id: VER-062
+    type: verification
+    title: temper's main requires eight checks, and the npm audit gate can fail
+    status: implemented
+    description: >
+      Inspected on 2026-12-22. Ruleset 29286289 on main requires test, lint,
+      rivet, hostname-scan, gate-probe, triage, review-bench and ci, the same
+      eight as .github/required-contexts.txt. The audit step has been seen
+      failing: temper#167's first commit went red on GHSA-rfgr-cjwv-66j6 and
+      could not merge until semver was updated. On 2026-12-22 npm audit reports
+      0 vulnerabilities.
+    fields:
+      method: inspection
+    links:
+      - type: verifies
+        target: REQ-002
+      - type: verifies
+        target: REQ-003
+
+  - id: VER-063
+    type: verification
+    title: With 27 unusable configurations temper sends no request, and it resumes once the file is repaired
+    status: implemented
+    description: >
+      __tests__/integration/config-strict.test.js loads real files: missing,
+      not YAML, empty, not a mapping, with missing, empty or misspelt
+      branch_protection rules, and the same through config.local.yml. For each one, a repository event
+      and the shared write functions make no request. It also covers every
+      registered event, the dashboard actions, both /health routes, the queued
+      repository and the real start after a repair. Positive controls: six
+      usable shapes, config.yml and config.yml.example. Red first on 6f922c9.
+    fields:
+      method: automated-test
+      test-name: "REQ-067"
+      test-location: __tests__/integration/config-strict.test.js
+    links:
+      - type: verifies
+        target: REQ-067

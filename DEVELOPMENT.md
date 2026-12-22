@@ -274,7 +274,7 @@ index.js
 
 ## ChatOps Commands
 
-All commands are triggered by commenting on an issue or PR. The commenter must be an organization member.
+All commands are triggered by commenting on an issue or PR. The commenter must be listed in `allowed_command_users` and be an organization member; without a usable list nobody can.
 
 | Command | Description |
 |---|---|

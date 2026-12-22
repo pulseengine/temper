@@ -1,4 +1,4 @@
-import { getTargetIssueLabels, isControlSurfaceRepo } from './config.js';
+import { assertConfigUsable, getTargetIssueLabels, isControlSurfaceRepo } from './config.js';
 import { getLogger } from './logger.js';
 import { configureRepository } from './repository.js';
 import { checkExistingDependabotConfig } from './dependabot.js';
@@ -65,6 +65,7 @@ function selectSyncTargets(repos) {
 
 async function synchronizeAllRepositories(octokit, org) {
   try {
+    assertConfigUsable();
     getLogger().info(`Starting synchronization for organization: ${org}`);
 
     const repos = await octokit.paginate('GET /orgs/{org}/repos', {
