@@ -271,7 +271,7 @@ function flag(args, name, fallback = null) {
 }
 
 async function cmdPlan(octokit, org, args) {
-  const { planOrg, renderPlan } = await import('../src/plan.js');
+  const { planOrg, renderPlan, renderUnprotected } = await import('../src/plan.js');
   const { setLogger } = await import('../src/logger.js');
   const pino = (await import('pino')).default;
   setLogger(pino({ level: process.env.LOG_LEVEL || 'silent' }));
@@ -284,8 +284,10 @@ async function cmdPlan(octokit, org, args) {
   if (flag(args, '--only')) {
     const { scopePlan, parseKinds, renderScoped } = await import('../src/scoped-sync.js');
     const kinds = parseKinds(flag(args, '--only'));
+    for (const line of renderUnprotected(plan.results)) console.log(line);
     process.stdout.write(renderScoped({ kinds, scoped: scopePlan(plan.results, kinds), missing: [] }));
     console.log('\nNothing was sent.');
+    if (plan.results.some((r) => r.error)) process.exitCode = 1;
     return;
   }
   process.stdout.write(renderPlan(plan.results, { showOk: args.includes('--all') }));

@@ -101,6 +101,19 @@ async function replay(octokit, w) {
   return octokit.request(routeKey(w), { ...params, owner, repo });
 }
 
+/** Why a second plan of the repo does not make the same writes, or null. */
+async function changedSincePlan(octokit, org, scoped, { kinds, planner, plannerOpts }) {
+  const sent = (s) => JSON.stringify(s.apply.map((w) => [routeKey(w), w.url, w.body]));
+  try {
+    const plan = await planner(octokit, org, { ...plannerOpts, cacheDir: null, repos: [scoped.repo] });
+    const [now] = scopePlan(plan.results.filter((r) => r.repo === scoped.repo), kinds);
+    if (now?.error) return now.error;
+    return now && sent(now) === sent(scoped) ? null : 'the repository changed since the plan; plan again';
+  } catch (err) {
+    return err.message;
+  }
+}
+
 /**
  * Plan the named repos, then (unless dryRun) send exactly the scoped writes.
  * Repos outside `repos` are never planned, so never written. A repo whose
@@ -132,6 +145,14 @@ export async function scopedSync(octokit, org, { repos, only = null, dryRun = fa
         continue;
       }
       if (s.scope !== 'enforced') continue;
+      // What a ruleset may bind depends on the other rules (REQ-080), so the repo is planned again first.
+      if (s.apply.some((w) => w.kind === 'branch_ruleset' || w.kind === 'tag_rulesets')) {
+        const error = await changedSincePlan(octokit, org, s, { kinds, planner, plannerOpts });
+        if (error) {
+          failed.push({ repo: s.repo, kind: 'plan', method: 'PLAN', url: s.repo, error });
+          continue;
+        }
+      }
       for (const w of s.apply) {
         try {
           await replay(octokit, w);

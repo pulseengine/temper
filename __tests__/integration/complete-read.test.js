@@ -9,6 +9,7 @@ import { configureRepository, reconcileStandards } from '../../src/repository.js
 import { synchronizeAllRepositories } from '../../src/organization.js';
 import { ensureRepositoryRuleset, applyRulesetFromBranchProtection } from '../../src/rulesets.js';
 import { applyBranchProtection } from '../../src/branch-protection.js';
+import { planOrg, renderPlan } from '../../src/plan.js';
 import { scopedSync } from '../../src/scoped-sync.js';
 import { autoApply } from '../../src/auto-apply.js';
 
@@ -278,10 +279,10 @@ describe('REQ-068: temper never weakens a ruleset', () => {
     expect(writes.some((w) => w.p.ruleset_id === 9)).toBe(false);
   });
 
-  // Plan against one state (three reads: plan, configure, update), apply against another.
+  // Plan against one state (two plans of three reads each: plan, configure, update), apply against another.
   const planThenApply = async (planned, live, opts = {}) => {
     let reads = 0;
-    const { octokit, writes } = github({ ...planned, [DETAIL]: (p) => (++reads <= 3 ? planned[DETAIL](p) : live(p)) });
+    const { octokit, writes } = github({ ...planned, [DETAIL]: (p) => (++reads <= 6 ? planned[DETAIL](p) : live(p)) });
     const res = await scopedSync(octokit, 'pulseengine', { repos: ['demo'], only: 'branch_ruleset', plannerOpts: { minIntervalMs: 0 }, ...opts });
     return { res, writes };
   };
@@ -388,16 +389,478 @@ describe('REQ-068: temper never weakens a ruleset', () => {
   });
 
   it('a tag ruleset gets no bypass actor it did not have', async () => {
-    const none = await enforce({}, withTag(tagSet(['deletion'], { bypass_actors: [] })));
-    await none.run;
-    expect(tagWrite(none.writes).p.bypass_actors).toEqual([]);
+    const { run, writes } = await enforce({}, withTag(tagSet(['deletion'], { bypass_actors: [] })));
+    await run;
+    expect(tagWrite(writes).p.bypass_actors).toEqual([]);
     const limited = { ...ADMIN, bypass_mode: 'pull_request' };
-    const pull = await enforce({}, withTag(tagSet(['deletion'], { bypass_actors: [limited, { ...ADMIN, actor_id: 4 }] })));
+    const pull = await enforce({}, withTag(tagSet(['deletion'], { bypass_actors: [limited] })));
     await pull.run;
     expect(tagWrite(pull.writes).p.bypass_actors).toEqual([limited]);
     const unread = await enforce({}, withTag(tagSet(['deletion'], { bypass_actors: undefined })));
     await expect(unread.run).rejects.toThrow(/bypass actors.*could not be read/);
     expect(unread.writes).toEqual([]);
+  });
+
+  const BOT = { actor_id: 777, actor_type: 'Integration', bypass_mode: 'always' };
+  const KEY = { actor_id: null, actor_type: 'DeployKey', bypass_mode: 'always' };
+  const MAINTAIN = { actor_id: 2, actor_type: 'RepositoryRole', bypass_mode: 'always' };
+  const withOther = (rs) => ({ [LIST]: [ruleset(), rs], [RULES]: [...rulesOf(ruleset()), ...rulesOf(rs)], [DETAIL]: (p) => (p.ruleset_id === rs.id ? rs : ruleset()) });
+  const older = (actors) => ({ ...ruleset(['old']), id: 9, name: 'older', bypass_actors: actors });
+  const withOlder = (actors) => ({ [LIST]: [ruleset(), older(actors)], [RULES]: [...rulesOf(ruleset()), ...rulesOf(older(actors))],
+    [DETAIL]: (p) => (p.ruleset_id === 9 ? older(actors) : ruleset()) });
+
+  it.each([
+    ['an app on a tag ruleset that restricts creation', withTag(tagSet(['deletion', 'creation'], { bypass_actors: [ADMIN, BOT] })), /ruleset 20.*Integration 777/],
+    ['an app on a tag ruleset without creation', withTag(tagSet(['deletion'], { bypass_actors: [ADMIN, BOT] })), /ruleset 20.*Integration 777/],
+    ['a deploy key', withTag(tagSet(['deletion'], { bypass_actors: [KEY] })), /DeployKey/],
+    ['a role on a tag ruleset without creation, which may move a tag', withTag(tagSet(['deletion'], { bypass_actors: [ADMIN, MAINTAIN] })), /RepositoryRole 2/],
+    ['a role that may create the tags', withTag(tagSet(['creation'], { bypass_actors: [MAINTAIN] })), /RepositoryRole 2/],
+    ['a deploy key on another branch ruleset', withOlder([KEY]), /ruleset 9.*DeployKey/],
+    ['an app on another branch ruleset', withOlder([BOT]), /ruleset 9.*Integration 777/],
+    ['an app on its own ruleset', { [DETAIL]: ruleset(CHECKS, { bypass_actors: [BOT] }) }, /ruleset 7.*Integration 777/]
+  ])('REQ-080: a sync that would stop releases is refused, and the plan says so: %s', async (_name, answers, who) => {
+    const { octokit, writes } = github(answers);
+    const res = await configureRepository(octokit, repoInfo());
+    expect(res.error).toMatch(/^Nothing changed: this would stop releases/);
+    expect(res.error).toMatch(who);
+    expect(writes).toEqual([]);
+    const plan = await planOrg(octokit, 'pulseengine', { minIntervalMs: 0 });
+    expect(renderPlan(plan.results)).toMatch(/## demo.*this would stop releases/);
+    expect(plan.results[0].writes).toEqual([]);
+  });
+
+  it('REQ-080: no new tag ruleset where an app bypasses the present one', async () => {
+    const own = { ...tagSet(['deletion'], { bypass_actors: [BOT] }), name: 'their-tags' };
+    const { run, writes } = await enforce({}, withTag(own));
+    await expect(run).rejects.toThrow(/this would stop releases.*ruleset 20.*Integration 777/);
+    expect(writes).toEqual([]);
+    const free = await enforce({}, withTag({ ...own, bypass_actors: [] }));
+    await free.run;
+    expect(free.writes.some((w) => w.route.startsWith('POST') && w.p.target === 'tag')).toBe(true);
+  });
+
+  const theirs = (over = {}) => ({ ...tagSet(['deletion'], { bypass_actors: [BOT] }), id: 21, name: 'their-tags', ...over });
+  const twoTags = (own, other) => ({ [LIST]: [ruleset(), own, other],
+    [DETAIL]: (p) => ({ 20: own, 21: other })[p.ruleset_id] || ruleset() });
+  const orgRules = (over = {}) => ({ ...ruleset(['old']), id: 9, name: 'org-rules', source_type: 'Organization', bypass_actors: [BOT], ...over });
+  const classic = (over) => ({ [PROTECTION]: { enforce_admins: { enabled: true }, ...over } });
+
+  it.each([
+    ['its tag ruleset is switched on', twoTags(tagSet(['deletion', 'update'], { enforcement: 'disabled' }), theirs()), /ruleset 21.*Integration 777/],
+    ['its tag ruleset gets a rule', twoTags(tagSet(['deletion']), theirs()), /ruleset 21.*Integration 777/],
+    ['the other tag ruleset covers one of the tags', twoTags(tagSet(['deletion']), theirs({ conditions: { ref_name: { include: ['refs/tags/v1'], exclude: [] } } })), /ruleset 21/],
+    ['the other tag ruleset covers all tags', twoTags(tagSet(['deletion']), theirs({ conditions: { ref_name: { include: ['~ALL'], exclude: [] } } })), /ruleset 21/],
+    ['an organization ruleset lets an app bypass', withOther(orgRules()), /ruleset 9.*Integration 777/],
+    ['classic protection lets an app skip the pull request', classic({ required_pull_request_reviews: { bypass_pull_request_allowances: { apps: [{ id: 777, slug: 'bot' }] } } }), /classic protection.*Integration 777/],
+    ['classic protection names an app that may push', classic({ restrictions: { apps: [{ id: 777, slug: 'bot' }] } }), /classic protection.*Integration 777/]
+  ])('REQ-080: a sync that would newly bind an app is refused: %s', async (_name, answers, who) => {
+    const { octokit, writes } = github(answers);
+    const res = await configureRepository(octokit, repoInfo());
+    expect(res.error).toMatch(/^Nothing changed: this would stop releases/);
+    expect(res.error).toMatch(who);
+    expect(writes).toEqual([]);
+  });
+
+  it.each([
+    ['another tag ruleset', twoTags(tagSet(['deletion']), theirs({ bypass_actors: undefined })), /bypass actors of ruleset 21.*could not be read/],
+    ['an organization ruleset', withOther(orgRules({ bypass_actors: undefined })), /bypass actors of ruleset 9.*could not be read/],
+    ['an organization tag ruleset that may not be read', { [LIST]: [ruleset(), { id: 21, name: 'org-tags', target: 'tag', enforcement: 'active', source_type: 'Organization' }],
+      [DETAIL]: (p) => { if (p.ruleset_id === 21) throw httpError(404); return ruleset(); } }, /bypass actors of ruleset 21.*could not be read/]
+  ])('REQ-080: nothing is written where the bypass actors are unread: %s', async (_name, answers, why) => {
+    const { run, writes } = await enforce({}, answers);
+    await expect(run).rejects.toThrow(why);
+    expect(writes).toEqual([]);
+  });
+
+  it.each([
+    ['an app on a ruleset for other tags', theirs({ conditions: { ref_name: { include: ['refs/tags/nightly*'], exclude: [] } } })],
+    ['the admin role the standard allows', theirs({ rules: [{ type: 'creation' }], bypass_actors: [ADMIN] })],
+    ['an app on a ruleset that is switched off', theirs({ enforcement: 'disabled' })]
+  ])('REQ-080: the tag ruleset is written: %s', async (_name, other) => {
+    const { run, writes } = await enforce({}, { [LIST]: [ruleset(), other], [DETAIL]: (p) => (p.ruleset_id === 21 ? other : ruleset()) });
+    await run;
+    expect(writes.some((w) => w.route.startsWith('POST') && w.p.target === 'tag')).toBe(true);
+  });
+
+  it('REQ-080: an organization ruleset does not matter once the managed one needs no update', async () => {
+    const first = await enforce({});
+    await first.run;
+    const { route: _r, p: { owner: _o, repo: _n, ruleset_id: id, ...written } } = managedWrite(first.writes); // eslint-disable-line no-unused-vars
+    const live = { ...written, id, source_type: 'Repository' };
+    const org = orgRules({ rules: [{ type: 'deletion' }] });
+    const { run, writes } = await enforce({}, { [LIST]: [live, org], [RULES]: [...rulesOf(live), ...rulesOf(org)], [DETAIL]: (p) => (p.ruleset_id === 9 ? org : live) });
+    await run;
+    expect(managedWrite(writes)).toBeUndefined();
+  });
+
+  it('REQ-080: a bypass on tags does not keep the branch rules back, nor the other way round', async () => {
+    const tags = tagSet(['deletion', 'update'], { conditions: { ref_name: { include: ['~ALL'], exclude: [] } } });
+    const more = theirs({ conditions: tags.conditions });
+    const branch = await enforce({}, twoTags(tags, more));
+    await branch.run;
+    expect(managedWrite(branch.writes)).toBeDefined();
+
+    const { route: _r, p: { owner: _o, repo: _n, ruleset_id: id, ...written } } = managedWrite(branch.writes); // eslint-disable-line no-unused-vars
+    const live = { ...written, id, source_type: 'Repository' };
+    const tag = await enforce({}, { ...liveAs(live), ...classic({ required_signatures: { enabled: true }, restrictions: { apps: [{ id: 777 }] } }) });
+    await tag.run;
+    expect(tag.writes.map((w) => w.p.target)).toEqual(['tag']);
+  });
+
+  // The plan sees `before`, everything after it sees `after`.
+  const changedAfterPlan = async (before, after, opts = {}) => {
+    let planned = false;
+    const now = (route) => (p) => { const a = (planned ? after : before)[route]; return typeof a === 'function' ? a(p) : a; };
+    const { octokit, writes } = github({ [LIST]: now(LIST), [DETAIL]: now(DETAIL) }, { repos: ['demo', 'next'] });
+    const planner = async (...a) => { const plan = await planOrg(...a); planned = true; return plan; };
+    const res = await scopedSync(octokit, 'pulseengine', { repos: ['demo'], only: 'tag_rulesets', planner, plannerOpts: { minIntervalMs: 0 }, ...opts });
+    return { res, writes };
+  };
+  const own = tagSet(['deletion']);
+  const alone = { [LIST]: [ruleset(), own], [DETAIL]: (p) => (p.ruleset_id === 20 ? own : ruleset()) };
+  const none = { [LIST]: [ruleset()], [DETAIL]: ruleset() };
+
+  it.each([
+    ['creates', none, { [LIST]: [ruleset(), theirs()], [DETAIL]: (p) => (p.ruleset_id === 21 ? theirs() : ruleset()) }],
+    ['updates', alone, twoTags(own, theirs())]
+  ])('REQ-080: a scoped sync plans again before it %s a ruleset', async (_verb, before, after) => {
+    const { res, writes } = await changedAfterPlan(before, after);
+    expect(res.failed[0].error).toMatch(/this would stop releases/);
+    expect(writes).toEqual([]);
+  });
+
+  it('REQ-080: a scoped sync stops when the second plan writes something else', async () => {
+    // Created meanwhile: the planned POST would make a second one.
+    const { res, writes } = await changedAfterPlan(none, alone);
+    expect(res.failed[0].error).toMatch(/the repository changed since the plan; plan again/);
+    expect(writes).toEqual([]);
+  });
+
+  it('REQ-080: a scoped sync goes on when the second plan differs in nothing it writes', async () => {
+    const touched = { ...ruleset(), updated_at: 'later' };
+    const { res, writes } = await changedAfterPlan(none, { [LIST]: [touched], [DETAIL]: touched }, { only: 'branch_ruleset,tag_rulesets' });
+    expect(res.failed).toEqual([]);
+    expect(writes.map((w) => w.p.target).sort()).toEqual(['branch', 'tag']);
+  });
+
+  it('REQ-080: a second plan that fails is listed, and the next repository is still synced', async () => {
+    let calls = 0;
+    const planner = async (...a) => { if (++calls === 2) throw httpError(502); return planOrg(...a); };
+    const { octokit, writes } = github({}, { repos: ['demo', 'next'] });
+    const res = await scopedSync(octokit, 'pulseengine', { repos: ['demo', 'next'], only: 'tag_rulesets', planner, plannerOpts: { minIntervalMs: 0 } });
+    expect(res.failed).toEqual([expect.objectContaining({ repo: 'demo', kind: 'plan', error: 'HTTP 502' })]);
+    expect(writes.map((w) => w.p.repo)).toEqual(['next']);
+  });
+
+  it.each([
+    ['an app on a branch whose name only starts like the default branch', withOther(orgRules({ rules: [{ type: 'deletion' }], conditions: { ref_name: { include: ['refs/heads/main-docs'], exclude: [] } } }))],
+    ['an app that may push where classic protection already asks for a pull request', classic({ required_pull_request_reviews: { required_approving_review_count: 0 }, restrictions: { apps: [{ id: 777 }] } })]
+  ])('REQ-080: the managed ruleset is written: %s', async (_name, answers) => {
+    const more = 'refs/heads/main-docs' === answers[LIST]?.[1].conditions.ref_name.include[0] ? { [RULES]: rulesOf(ruleset()) } : {};
+    const { run, writes } = await enforce({}, { ...answers, ...more });
+    await run;
+    expect(managedWrite(writes)).toBeDefined();
+  });
+
+  it.each([
+    ['switched off', { enforcement: 'disabled' }],
+    ['on no branch', { conditions: { ref_name: { include: [], exclude: [] } } }],
+    ['excluding the default branch', { conditions: { ref_name: { include: ['~DEFAULT_BRANCH'], exclude: ['refs/heads/main'] } } }]
+  ])('REQ-080: a complete managed ruleset that is %s is not brought in force over an app', async (_name, over) => {
+    const first = await enforce({});
+    await first.run;
+    const { route: _r, p: { owner: _o, repo: _n, ruleset_id: id, ...written } } = managedWrite(first.writes); // eslint-disable-line no-unused-vars
+    const live = { ...written, id, source_type: 'Repository', ...over };
+    const org = orgRules({ rules: [{ type: 'deletion' }] });
+    const { run, writes } = await enforce({}, { [LIST]: [live, org], [RULES]: rulesOf(org), [DETAIL]: (p) => (p.ruleset_id === 9 ? org : live) });
+    await expect(run).rejects.toThrow(/this would stop releases: ruleset 9.*Integration 777/);
+    expect(writes).toEqual([]);
+  });
+
+  it.each(['~DEFAULT_BRANCH', 'refs/heads/main'])('REQ-080: a new check is written where the managed ruleset already binds the app on %s', async (ref) => {
+    const first = await enforce({});
+    await first.run;
+    const { route: _r, p: { owner: _o, repo: _n, ruleset_id: id, ...written } } = managedWrite(first.writes); // eslint-disable-line no-unused-vars
+    const live = { ...written, id, source_type: 'Repository', conditions: { ref_name: { include: [ref], exclude: [] } } };
+    const org = orgRules({ rules: [{ type: 'deletion' }] });
+    const { run, writes } = await enforce({ required_checks: [...CHECKS, 'new'] }, { [LIST]: [live, org], [RULES]: [...rulesOf(live), ...rulesOf(org)], [DETAIL]: (p) => (p.ruleset_id === 9 ? org : live) });
+    await run;
+    expect(contextsOf(managedWrite(writes))).toContain('new');
+  });
+
+  // The managed ruleset as a first sync writes it, live, with `over`.
+  const synced = async (over = {}) => {
+    const first = await enforce({});
+    await first.run;
+    const { route: _r, p: { owner: _o, repo: _n, ruleset_id: id, ...written } } = managedWrite(first.writes); // eslint-disable-line no-unused-vars
+    return { ...written, id, source_type: 'Repository', ...over };
+  };
+  const besideOrg = (live, org) => ({ [LIST]: [live, org], [RULES]: [...rulesOf(live), ...rulesOf(org)], [DETAIL]: (p) => (p.ruleset_id === 9 ? org : live) });
+  const excluding = (...exclude) => ({ conditions: { ref_name: { include: ['~DEFAULT_BRANCH'], exclude } } });
+
+  it('REQ-080: leaving out a branch that is not the default one binds nobody new', async () => {
+    const org = orgRules({ rules: [{ type: 'deletion' }] });
+    const { run, writes } = await enforce({}, besideOrg(await synced(excluding('refs/heads/gh-pages', 'refs/heads/release/*')), org));
+    await run;
+    expect(managedWrite(writes).p.conditions.ref_name.exclude).toEqual([]);
+  });
+
+  it.each(['refs/heads/main', '~DEFAULT_BRANCH', '~ALL', 'refs/heads/*', 'refs/heads/m*', 'refs/heads/[lm]ain', 'refs/heads/{main,x}', 'main'])(
+    'REQ-080: leaving out the default branch as %s does', async (ref) => {
+      const org = orgRules({ rules: [{ type: 'deletion' }] });
+      const live = await synced(excluding('refs/heads/gh-pages', ref));
+      const { run, writes } = await enforce({}, { ...besideOrg(live, org), [RULES]: rulesOf(org) });
+      await expect(run).rejects.toThrow(/this would stop releases: ruleset 9.*Integration 777/);
+      expect(writes).toEqual([]);
+    });
+
+  // tag_include for the demo repo: v* and rel-v*, as relay has two.
+  const TWO = ['refs/tags/v*', 'refs/tags/rel-v*'];
+  const twoPatterns = async (answers) => {
+    const { octokit, writes } = github(answers);
+    const snap = await fetchSnapshot(octokit, 'pulseengine', 'demo');
+    return { run: enforceStandards(octokit, 'pulseengine', bp(), snap, std({ repos: { demo: { tag_include: TWO } } })), writes };
+  };
+  const on = (...inc) => ({ conditions: { ref_name: { include: inc, exclude: [] } } });
+  const meets = tagSet(['deletion', 'update']);
+
+  it.each([
+    ['no other ruleset has a bypass', theirs({ bypass_actors: [] })],
+    ['an app bypasses rules on other tags', theirs(on('refs/tags/nightly*'))]
+  ])('REQ-080: a second tag pattern is added where %s', async (_name, other) => {
+    const { run, writes } = await twoPatterns(twoTags(meets, other));
+    await run;
+    expect(tagWrite(writes).p.conditions.ref_name.include).toEqual(TWO);
+  });
+
+  it('a branch ruleset with the name of the tag ruleset is not turned into one', async () => {
+    const { run, writes } = await twoPatterns(twoTags({ ...tagSet(['deletion']), target: 'branch' }, theirs({ bypass_actors: [] })));
+    await expect(run).rejects.toThrow(/would weaken ruleset 20.*target branch/);
+    expect(writes).toEqual([]);
+  });
+
+  it.each([
+    // Refused on purpose: nothing binds the app on the second pattern today.
+    ['an app bypasses rules on the first one', meets, theirs(on('refs/tags/v*'))],
+    ['an app bypasses rules on a pattern without refs/', meets, theirs(on('rel-v*'))],
+    ['an app bypasses rules on the second pattern', meets, theirs(on('refs/tags/rel-v*'))],
+    ['an app bypasses rules on all tags', meets, theirs(on('~ALL'))],
+    ['a kind of rule comes with it', tagSet(['deletion']), theirs(on('refs/tags/v*'))],
+    ['its ruleset leaves out some of the first tags', { ...meets, conditions: { ref_name: { include: ['refs/tags/v*'], exclude: ['refs/tags/v0*'] } } }, theirs(on('refs/tags/v*'))],
+    ['the admin role bypasses rules on the second pattern, and its ruleset does not list that role', { ...meets, bypass_actors: [] }, theirs({ ...on('refs/tags/rel-v*'), bypass_actors: [ADMIN] })]
+  ])('REQ-080: a second tag pattern is refused where %s', async (_name, own, other) => {
+    const { run, writes } = await twoPatterns(twoTags(own, other));
+    await expect(run).rejects.toThrow(/this would stop releases: ruleset 21/);
+    expect(writes).toEqual([]);
+  });
+
+  // Refused on purpose, although no bypass is lost.
+  it('REQ-080: refused: an app bypasses rules on every branch but the default one', async () => {
+    // Nothing binds the app on the default branch today; the new rules would.
+    const org = orgRules({ conditions: { ref_name: { include: ['~ALL'], exclude: ['~DEFAULT_BRANCH'] } } });
+    const { run, writes } = await enforce({}, { ...besideOrg(ruleset(), org), [RULES]: rulesOf(ruleset()) });
+    await expect(run).rejects.toThrow(/this would stop releases: ruleset 9.*Integration 777/);
+    expect(writes).toEqual([]);
+  });
+
+  it.each(['~DEFAULT_BRANCH', '~ALL'])('REQ-080: refused: the missing rule stands in a third ruleset on %s; written once a person adds it', async (ref) => {
+    const org = orgRules({ rules: [{ type: 'deletion' }] });
+    const third = { ...ruleset([]), id: 11, name: 'signed', rules: [{ type: 'required_signatures' }], conditions: { ref_name: { include: [ref], exclude: [] } } };
+    const complete = await synced();
+    const lacking = { ...complete, rules: complete.rules.filter((r) => r.type !== 'required_signatures') };
+    const all = (own) => ({ [LIST]: [own, org, third], [RULES]: [own, org, third].flatMap(rulesOf), [DETAIL]: (p) => ({ 9: org, 11: third })[p.ruleset_id] || own });
+    const { run, writes } = await enforce({}, all(lacking));
+    await expect(run).rejects.toThrow(/ruleset 9.*Integration 777.*because ruleset 11 already enforces required_signatures there, add that by hand to ruleset 7\)/);
+    expect(writes).toEqual([]);
+    const after = await enforce({ required_checks: [...CHECKS, 'new'] }, all(complete));
+    await after.run;
+    expect(contextsOf(managedWrite(after.writes))).toContain('new');
+  });
+
+  it.each([
+    ['is switched off', { enforcement: 'evaluate' }],
+    ['excludes the default branch', { conditions: { ref_name: { include: ['~ALL'], exclude: ['refs/heads/main'] } } }],
+    ['is for other branches', { conditions: { ref_name: { include: ['refs/heads/release'], exclude: [] } } }],
+    ['is for tags', { target: 'tag' }],
+    ['lets an app bypass it too', { bypass_actors: [BOT] }],
+    ['has unread bypass actors', { bypass_actors: undefined }],
+    ['has other rules', { rules: [{ type: 'deletion' }] }],
+    ['has one of two missing rules', {}, ['required_signatures', 'non_fast_forward']],
+    ['covers the rule, but the managed ruleset excludes the default branch', {}, ['required_signatures'], excluding('~DEFAULT_BRANCH')]
+  ])('REQ-080: no rule is suggested by hand where the third ruleset %s', async (_name, over, lacks = ['required_signatures'], own = {}) => {
+    const org = orgRules({ rules: [{ type: 'deletion' }] });
+    const third = { ...ruleset([]), id: 11, name: 'signed', rules: [{ type: 'required_signatures' }], ...over };
+    const complete = await synced(own);
+    const lacking = { ...complete, rules: complete.rules.filter((r) => !lacks.includes(r.type)) };
+    const listed = [lacking, org, third];
+    const { run, writes } = await enforce({}, { [LIST]: listed, [RULES]: [lacking, org].flatMap(rulesOf), [DETAIL]: (p) => listed.find((r) => r.id === p.ruleset_id) });
+    const err = await run.then(() => null, (e) => e);
+    expect(err.message).toMatch(/this would stop releases: ruleset (9|11)/);
+    expect(err.message).not.toMatch(/by hand/);
+    expect(writes).toEqual([]);
+  });
+
+  // `live` is what each read sees; it becomes `later` once the snapshot is taken.
+  const changedAfterSnapshot = async (first, later, others) => {
+    let now = first;
+    const answers = {
+      [LIST]: () => [now, ...others].filter(Boolean),
+      [RULES]: () => [now, ...others].filter((r) => r && r.enforcement === 'active' && r.target === 'branch').flatMap(rulesOf),
+      [DETAIL]: (p) => [now, ...others].find((r) => r?.id === p.ruleset_id)
+    };
+    const { octokit, writes } = github(answers);
+    const snap = await fetchSnapshot(octokit, 'pulseengine', 'demo');
+    now = later;
+    return { run: enforceStandards(octokit, 'pulseengine', bp(), snap, std()), writes };
+  };
+
+  it.each([
+    ['switched off', (c) => ({ ...c, enforcement: 'disabled' })],
+    ['one rule short', (c) => ({ ...c, rules: c.rules.filter((r) => r.type !== 'required_signatures') })],
+    ['gone', () => null]
+  ])('REQ-080: refused: the managed ruleset is %s when it is about to be written', async (_name, change) => {
+    const complete = await synced();
+    const org = orgRules({ rules: [{ type: 'deletion' }] });
+    const { run, writes } = await changedAfterSnapshot(complete, change(complete), [org]);
+    await expect(run).rejects.toThrow(/this would stop releases: ruleset 9.*Integration 777/);
+    expect(managedWrite(writes)).toBeUndefined();
+    const free = await changedAfterSnapshot(complete, change(complete), [{ ...org, bypass_actors: [] }]);
+    await free.run;
+    expect(managedWrite(free.writes)).toBeDefined();
+  });
+
+  it('REQ-080: refused: a sync would copy a check that an app bypasses in another ruleset', async () => {
+    const complete = await synced();
+    const org = orgRules({ rules: [checksRule(['slow'])] });
+    const { run, writes } = await enforce({}, besideOrg(complete, org));
+    await expect(run).rejects.toThrow(/this would stop releases: ruleset 9.*Integration 777/);
+    expect(writes).toEqual([]);
+    const elsewhere = orgRules({ rules: [checksRule(['slow'])], ...on('refs/heads/release') });
+    const other = await enforce({ required_checks: [...CHECKS, 'slow'] }, { ...besideOrg(complete, elsewhere), [RULES]: rulesOf(complete) });
+    await other.run;
+    expect(contextsOf(managedWrite(other.writes))).toContain('slow');
+    const has = await enforce({ required_checks: [...CHECKS, 'slow', 'new'] }, besideOrg(await synced({ rules: complete.rules.map((r) => (r.type === 'required_status_checks' ? checksRule([...CHECKS, 'slow']) : r)) }), org));
+    await has.run;
+    expect(contextsOf(managedWrite(has.writes))).toEqual(expect.arrayContaining(['slow', 'new']));
+  });
+
+  // Advice that a person follows must lead to a sync that goes through.
+  it.each([
+    ['a check that the app bypasses would then be copied', 'required_signatures', orgRules({ rules: [checksRule(['slow'])] }), [{ type: 'required_signatures' }]],
+    ['the ruleset with the app belongs to the repository', 'required_signatures', orgRules({ rules: [{ type: 'deletion' }], source_type: 'Repository' }), [{ type: 'required_signatures' }]],
+    ['the missing rule has settings of its own: reviews', 'pull_request', orgRules({ rules: [{ type: 'deletion' }] }), [{ type: 'pull_request', parameters: { required_approving_review_count: 2 } }]],
+    ['the missing rule has settings of its own: checks', 'required_status_checks', orgRules({ rules: [checksRule(['slow'])] }), [checksRule(['old'])]]
+  ])('REQ-080: no rule is suggested by hand where %s', async (_name, lacks, org, rules) => {
+    const third = { ...ruleset([]), id: 11, name: 'third', rules };
+    const complete = await synced();
+    const own = { ...complete, rules: complete.rules.filter((r) => r.type !== lacks) };
+    const listed = [own, org, third];
+    const { run, writes } = await enforce({}, { [LIST]: listed, [RULES]: listed.flatMap(rulesOf), [DETAIL]: (p) => listed.find((r) => r.id === p.ruleset_id) });
+    const err = await run.then(() => null, (e) => e);
+    expect(err.message).toMatch(/this would stop releases: ruleset 9/);
+    expect(err.message).not.toMatch(/by hand/);
+    expect(writes).toEqual([]);
+  });
+
+  it.each([
+    ['nothing else stands in the way (control)', [], true],
+    ['an app bypasses the tag rules a sync would complete', [tagSet(['deletion']), theirs()], false],
+    ['the tag ruleset covers further tags', [tagSet(['deletion'], { conditions: { ref_name: { include: ['refs/tags/v*', 'refs/tags/x*'], exclude: [] } } })], false],
+    ['the bypass actors of a further ruleset are unread', [{ ...ruleset([]), id: 12, name: 'mine', rules: [{ type: 'deletion' }], bypass_actors: undefined }], false]
+  ])('REQ-080: a rule is suggested by hand only where the next sync goes through: %s', async (_name, more, suggested) => {
+    const org = orgRules({ rules: [{ type: 'deletion' }] });
+    const third = { ...ruleset([]), id: 11, name: 'third', rules: [{ type: 'required_signatures' }] };
+    const complete = await synced();
+    const own = { ...complete, rules: complete.rules.filter((r) => r.type !== 'required_signatures') };
+    const listed = [own, org, third, ...more];
+    const world = (all) => ({ [LIST]: all, [RULES]: all.filter((r) => r.target === 'branch').flatMap(rulesOf), [DETAIL]: (p) => all.find((r) => r.id === p.ruleset_id) });
+    const { run, writes } = await enforce({}, world(listed));
+    const err = await run.then(() => null, (e) => e);
+    expect(err.message).toMatch(/this would stop releases: ruleset 9/);
+    expect(/by hand/.test(err.message)).toBe(suggested);
+    expect(writes).toEqual([]);
+    const after = await enforce({}, world([complete, org, third, ...more]));
+    expect(await after.run.then(() => true, () => false)).toBe(suggested);
+  });
+
+  it('REQ-080: no rule is suggested for the tags where a branch ruleset still stops the sync', async () => {
+    const third = { ...theirs({ bypass_actors: [], rules: [{ type: 'update' }] }), id: 22, name: 'third' };
+    const world = (own, branch) => ({ [LIST]: [branch, own, theirs(), third], [RULES]: rulesOf(branch),
+      [DETAIL]: (p) => [own, theirs(), third].find((r) => r.id === p.ruleset_id) || branch });
+    const text = async (branch) => (await enforce({}, world(tagSet(['deletion']), branch))).run.then(() => '', (e) => e.message);
+    expect(await text(ruleset())).toMatch(/ruleset 21.*ruleset 22 already enforces update there, add that by hand to ruleset 20/);
+    const complete = await synced();
+    const beside = { ...older([BOT]), rules: [{ type: 'deletion' }] };
+    const all = [complete, beside, tagSet(['deletion']), theirs(), third];
+    const both = await enforce({}, { [LIST]: all, [RULES]: [complete, beside].flatMap(rulesOf), [DETAIL]: (p) => all.find((r) => r.id === p.ruleset_id) });
+    const err = await both.run.then(() => null, (e) => e);
+    expect(err.message).toMatch(/this would stop releases: ruleset 21/);
+    expect(err.message).not.toMatch(/by hand/);
+  });
+
+  it('REQ-080: a check alone is written where classic protection names an app that may push', async () => {
+    const { run, writes } = await enforce({ required_checks: [...CHECKS, 'new'] }, { ...liveAs(await synced()), ...classic({ required_signatures: { enabled: true }, restrictions: { apps: [{ id: 777 }] } }) });
+    await run;
+    expect(contextsOf(managedWrite(writes))).toContain('new');
+  });
+
+  it('REQ-080: unread bypass actors stop a sync that needs nothing but a new check, or nothing but their removal', async () => {
+    const check = await enforce({ required_checks: [...CHECKS, 'new'] }, liveAs(await synced({ bypass_actors: undefined })));
+    await expect(check.run).rejects.toThrow(/bypass actors of ruleset 7.*could not be read/);
+    expect(check.writes).toEqual([]);
+    const other = older(undefined);
+    const removal = await enforce({}, besideOrg(await synced({ rules: (await synced()).rules.map((r) => (r.type === 'required_status_checks' ? checksRule([...CHECKS, 'old']) : r)) }), other));
+    await expect(removal.run).rejects.toThrow(/bypass actors of ruleset 9.*could not be read/);
+    expect(removal.writes).toEqual([]);
+  });
+
+  it('REQ-080: an app on another ruleset is found before the first write, also where the managed one is complete', async () => {
+    const complete = await synced({ rules: (await synced()).rules.map((r) => (r.type === 'required_status_checks' ? checksRule([...CHECKS, 'old']) : r)) });
+    const { octokit, writes } = github(besideOrg(complete, older([BOT])));
+    const res = await configureRepository(octokit, repoInfo());
+    expect(res.error).toMatch(/^Nothing changed: this would stop releases: ruleset 9.*Integration 777/);
+    expect(writes).toEqual([]);
+  });
+
+  it('REQ-080: a deploy key the standard allows is recognised without an id', async () => {
+    const tp = { ...std().tag_protection, bypass_actors: [{ actor_type: 'DeployKey', bypass_mode: 'always' }] };
+    const { octokit, writes } = github(withTag(tagSet(['deletion'], { bypass_actors: [KEY] })));
+    const snap = await fetchSnapshot(octokit, 'pulseengine', 'demo');
+    await enforceStandards(octokit, 'pulseengine', bp(), snap, std({ tag_protection: tp }));
+    expect(tagWrite(writes).p.bypass_actors).toEqual([KEY]);
+  });
+
+  it('REQ-080: a role is still removed where no release depends on it', async () => {
+    // Creating branches is not creating tags.
+    const creating = { ...older([MAINTAIN]), rules: [...older([]).rules, { type: 'creation' }] };
+    const branches = await enforce({}, { ...withOlder([]), [RULES]: [...rulesOf(ruleset()), ...rulesOf(creating)],
+      [DETAIL]: (p) => (p.ruleset_id === 9 ? creating : ruleset()) });
+    await branches.run;
+    expect(branches.writes.find((w) => w.p.ruleset_id === 9).p.bypass_actors).toEqual([]);
+    const branch = await enforce({}, withOlder([ADMIN]));
+    await branch.run;
+    expect(branch.writes.find((w) => w.p.ruleset_id === 9).p.bypass_actors).toEqual([]);
+  });
+
+  it('REQ-080: an app added between the snapshot and the update is not removed', async () => {
+    const { run, writes } = await enforce({}, withForeign(older([BOT])));
+    await expect(run).rejects.toThrow(/this would stop releases/);
+    expect(writes.some((w) => w.p.ruleset_id === 9)).toBe(false);
+  });
+
+  it('REQ-080: bypass actors that cannot be read are not removed; an unchanged ruleset needs none', async () => {
+    const changed = await enforce({}, { [DETAIL]: ruleset(CHECKS, { bypass_actors: undefined }) });
+    await expect(changed.run).rejects.toThrow(/bypass actors.*could not be read/);
+    expect(changed.writes).toEqual([]);
+    const other = await enforce({}, withOlder(undefined));
+    await expect(other.run).rejects.toThrow(/bypass actors.*could not be read/);
+    expect(other.writes).toEqual([]);
+    const first = await enforce({});
+    await first.run;
+    const { route: _r, p: { owner: _o, repo: _n, ruleset_id: id, ...written } } = managedWrite(first.writes); // eslint-disable-line no-unused-vars
+    const same = await enforce({}, liveAs({ ...written, id, source_type: 'Repository', bypass_actors: undefined }));
+    await same.run;
+    expect(managedWrite(same.writes)).toBeUndefined();
   });
 
   it('a tag ruleset for further tags is refused before the first write', async () => {
@@ -450,13 +913,25 @@ describe('REQ-068: temper never weakens a ruleset', () => {
       .toEqual(CHECKS.map((context) => ({ context, integration_id: 15368 })));
   });
 
-  it('an organization ruleset whose detail is not readable does not stop the sync', async () => {
+  it('an organization ruleset whose detail is not readable stops a sync only where new rules or its checks would come on', async () => {
     const org = { id: 9, name: 'org-wide', target: 'branch', enforcement: 'active', source_type: 'Organization' };
-    const { run, writes } = await enforce({}, { [LIST]: [ruleset(), org],
-      [RULES]: [...rulesOf(ruleset()), { ...checksRule(['org-check']), ruleset_id: 9 }],
-      [DETAIL]: (p) => (p.ruleset_id === 9 ? httpError(404, 'Not Found') : ruleset()) });
+    const beside = (own) => ({ [LIST]: [own, org], [RULES]: [...rulesOf(own), { ...checksRule(['org-check']), ruleset_id: 9 }],
+      [DETAIL]: (p) => (p.ruleset_id === 9 ? httpError(404, 'Not Found') : own) });
+    const refused = await enforce({}, beside(ruleset()));
+    await expect(refused.run).rejects.toThrow(/bypass actors of ruleset 9.*could not be read/);
+    expect(refused.writes).toEqual([]);
+    const first = await enforce({});
+    await first.run;
+    const { route: _r, p: { owner: _o, repo: _n, ruleset_id: id, ...written } } = managedWrite(first.writes); // eslint-disable-line no-unused-vars
+    const live = { ...written, id, source_type: 'Repository' };
+    // Who bypasses org-check is not known, so it is not copied.
+    const copied = await enforce({}, beside(live));
+    await expect(copied.run).rejects.toThrow(/bypass actors of ruleset 9.*could not be read/);
+    expect(copied.writes).toEqual([]);
+    const has = { ...live, rules: live.rules.map((r) => (r.type === 'required_status_checks' ? checksRule([...CHECKS, 'org-check']) : r)) };
+    const { run, writes } = await enforce({ required_checks: [...CHECKS, 'org-check', 'new'] }, beside(has));
     await run;
-    expect(contextsOf(managedWrite(writes))).toEqual([...CHECKS, 'org-check']);
+    expect(contextsOf(managedWrite(writes))).toEqual(expect.arrayContaining(['org-check', 'new']));
   });
 
   it('auto-apply keeps hostname-scan where the repo has its own list', async () => {

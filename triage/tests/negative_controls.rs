@@ -202,6 +202,46 @@ fn a_failed_post_leaves_the_item_unmarked() {
     assert!(warte.done.is_empty());
 }
 
+type Matches = fn(&Route) -> bool;
+
+/// The fake GitHub, with one read that fails once.
+struct FailingRead(FakeGitHub, Matches);
+
+impl GitHub for FailingRead {
+    fn call(&mut self, route: &Route, body: Option<&Value>) -> Result<Value, String> {
+        if (self.1)(route) {
+            self.1 = |_| false;
+            return Err("HTTP 502".into());
+        }
+        self.0.call(route, body)
+    }
+}
+
+// rivet: verifies REQ-032
+#[test]
+fn a_failed_read_is_an_error_and_is_tried_again() {
+    let c = cfg("");
+    let reads: [(&str, Matches); 3] = [
+        ("repository", |r| matches!(r, Route::Repo(..))),
+        ("issue", |r| matches!(r, Route::Issue(..))),
+        ("comments", |r| matches!(r, Route::Comments(..))),
+    ];
+    for (what, fails) in reads {
+        let mut gh = FailingRead(FakeGitHub::with_issue(8, "Idea", "a feature"), fails);
+        let mut warte = FakeWarte {
+            ready: vec![("demo".into(), 8)],
+            ..Default::default()
+        };
+        let first = run(&handler(&c), &mut gh, &mut warte).unwrap();
+        assert!(first[0].error.is_some(), "{what}: {:?}", first[0]);
+        assert!(warte.done.is_empty(), "{what}: marked done");
+        // warte still offers it, and the next pass answers.
+        let second = run(&handler(&c), &mut gh, &mut warte).unwrap();
+        assert!(second[0].plan.as_ref().unwrap().posted, "{what}");
+        assert_eq!(warte.done.len(), 1, "{what}");
+    }
+}
+
 // rivet: verifies REQ-035
 #[test]
 fn internal_docs_url_posts_nothing() {
