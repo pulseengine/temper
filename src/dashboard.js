@@ -1,6 +1,6 @@
 import { execFileSync } from 'child_process';
 import crypto from 'node:crypto';
-import { getConfig } from './config.js';
+import { configProblem, getConfig, retryConfig } from './config.js';
 import { getLogger } from './logger.js';
 import { analyzeOrganizationRepositories, synchronizeAllRepositories, generateOrganizationAnalysisReport } from './organization.js';
 import { checkDependabotConfiguration, checkExistingDependabotConfig, fixDependabotPRLabels } from './dependabot.js';
@@ -1486,6 +1486,10 @@ export function createDashboardHandler() {
     }
 
     // Actions
+    if (path.startsWith('/dashboard/actions/') && !retryConfig()) {
+      sendJson(res, 503, { success: false, message: `Nothing changed: ${configProblem()}` });
+      return true;
+    }
     if (req.method === 'POST' && path === '/dashboard/actions/refresh') {
       invalidateCache();
       try { await fetchOrgData(); sendJson(res, 200, {success:true, message:'Cache refreshed.'}); }

@@ -136,12 +136,130 @@ export function rulesetsMatch(actual, desired) {
   return true;
 }
 
+/** The status-check contexts a ruleset requires. */
+export function requiredContexts(rs) {
+  return (Array.isArray(rs?.rules) ? rs.rules : [])
+    .filter((r) => r.type === 'required_status_checks')
+    .flatMap((r) => (r.parameters?.required_status_checks || []).map((c) => c.context));
+}
+
+/**
+ * What a ruleset holds that `desired` lacks: refs, rule types, required
+ * checks and their app, strict, review settings. temper never writes any of
+ * it away (REQ-068); a person takes it out on GitHub.
+ *
+ * @param {object} [opts] - what temper changes on purpose
+ * @param {string[]} [opts.rebind] - checks it names itself, bound to its own app
+ * @param {boolean} [opts.strictOff] - a merge queue brings the branch up to date
+ * @param {string} [opts.defaultBranch] - its name, which ~DEFAULT_BRANCH covers
+ */
+export function weakenedBy(current, desired, { rebind = [], strictOff = false, defaultBranch = null } = {}) {
+  const lost = [];
+  const refs = (rs) => rs.conditions?.ref_name?.include || [];
+  const kept = [...refs(desired), ...(refs(desired).includes('~DEFAULT_BRANCH') ? [`refs/heads/${defaultBranch}`] : [])];
+  lost.push(...refs(current).filter((x) => !kept.includes(x)).map((x) => `ref ${x}`));
+
+  const rule = (rs, type) => (rs.rules || []).find((x) => x.type === type);
+  const wantChecks = rule(desired, 'required_status_checks')?.parameters?.required_status_checks || [];
+  for (const live of current.rules) {
+    const p = live.parameters || {};
+    const want = rule(desired, live.type);
+    if (live.type === 'required_status_checks') {
+      for (const c of p.required_status_checks) {
+        const same = wantChecks.filter((w) => w.context === c.context);
+        if (!same.length) lost.push(`check ${c.context}`);
+        else if (c.integration_id && !rebind.includes(c.context) && !same.some((w) => w.integration_id === c.integration_id)) {
+          lost.push(`check ${c.context} (app ${c.integration_id})`);
+        }
+      }
+      if (p.strict_required_status_checks_policy && !strictOff && !want?.parameters?.strict_required_status_checks_policy) lost.push('strict');
+    } else if (!want) {
+      lost.push(`rule ${live.type}`);
+    } else if (live.type === 'pull_request') {
+      for (const [k, v] of Object.entries(want.parameters || {})) if (Number(p[k] || 0) > Number(v)) lost.push(k);
+    }
+  }
+  return lost;
+}
+
+/**
+ * The ruleset a sync writes over `current`. A PUT replaces a ruleset whole, so
+ * what temper does not set stays as it is: further settings of a rule, further
+ * rules of a tag ruleset. Bypass actors are only ever removed. Throws where
+ * the result would still take something away.
+ */
+export function rulesetUpdate(where, current, desired, intended = {}) {
+  if (desired.bypass_actors?.length && !Array.isArray(current.bypass_actors)) {
+    throw new Error(`the bypass actors of ruleset ${current.id} of ${where} could not be read`);
+  }
+  const rules = (desired.rules || []).map((r) => {
+    const live = current.rules.find((x) => x.type === r.type)?.parameters;
+    return live && r.parameters ? { ...r, parameters: { ...live, ...r.parameters } } : r;
+  });
+  if (desired.target === 'tag') rules.push(...current.rules.filter((x) => !rules.some((r) => r.type === x.type)));
+  const allowed = (a) => (desired.bypass_actors || []).some((d) => d.actor_type === a.actor_type && d.actor_id === a.actor_id);
+  const update = { ...desired, rules, bypass_actors: (current.bypass_actors || []).filter(allowed) };
+  const lost = weakenedBy(current, update, intended);
+  if (lost.length) {
+    throw new Error(`the sync would weaken ruleset ${current.id} of ${where}: ${lost.join(', ')} (temper removes none of this; take it out of the ruleset on GitHub first)`);
+  }
+  return update;
+}
+
+/** An organization's ruleset is listed with the repository's own; temper writes only the latter. */
+export function isRepositoryOwned(rs) {
+  return !rs.source_type || rs.source_type === 'Repository';
+}
+
+/** Were all rules of a ruleset read, with the parameters of its checks? */
+export function rulesRead(rs) {
+  return Array.isArray(rs?.rules)
+    && rs.rules.every((r) => r.type !== 'required_status_checks' || Array.isArray(r.parameters?.required_status_checks));
+}
+
+/** One ruleset as it is now; throws unless its rules were read. */
+export async function readRuleset(octokit, owner, repo, id) {
+  const where = `ruleset ${id} of ${owner}/${repo}`;
+  let data;
+  try {
+    ({ data } = await octokit.request('GET /repos/{owner}/{repo}/rulesets/{ruleset_id}', { owner, repo, ruleset_id: id }));
+  } catch (err) {
+    throw Object.assign(new Error(`${where} could not be read: ${err.message}`), { status: err.status });
+  }
+  if (!rulesRead(data)) throw new Error(`${where} could not be read completely`);
+  return data;
+}
+
+/** Do two reads of a ruleset show the same rules, scope and bypass list? */
+export function sameRuleset(a, b) {
+  const view = (rs) => JSON.stringify(canonicalize({
+    name: rs.name, target: rs.target, enforcement: rs.enforcement, conditions: rs.conditions,
+    bypass_actors: rs.bypass_actors, rules: normalizeRules(rs.rules)
+  }));
+  return view(a) === view(b);
+}
+
+/** The only ruleset PUT. `current` was just read; a planned write records it. */
+export async function updateRuleset(octokit, owner, repo, current, desired) {
+  const res = await octokit.request('PUT /repos/{owner}/{repo}/rulesets/{ruleset_id}', {
+    owner,
+    repo,
+    ruleset_id: current.id,
+    ...desired
+  });
+  octokit.recordBase?.(current);
+  return res;
+}
+
 /**
  * Idempotently ensure a repo ruleset matching `desired` exists.
  *
+ * Compares with the ruleset as it is now, not with an earlier snapshot, and
+ * throws rather than weaken it (REQ-068). `intended`: see weakenedBy.
+ *
  * @returns {Promise<{action: 'created'|'updated'|'unchanged', id?: number}>}
  */
-export async function ensureRepositoryRuleset(octokit, owner, repo, desired) {
+export async function ensureRepositoryRuleset(octokit, owner, repo, desired, intended = {}) {
   getLogger().info(`Ensuring repo ruleset "${desired.name}" on ${owner}/${repo}`);
 
   const existing = await octokit.paginate('GET /repos/{owner}/{repo}/rulesets', {
@@ -150,7 +268,7 @@ export async function ensureRepositoryRuleset(octokit, owner, repo, desired) {
     per_page: 100
   });
 
-  const found = existing.find((r) => r.name === desired.name);
+  const found = existing.find((r) => r.name === desired.name && isRepositoryOwned(r));
 
   if (!found) {
     const created = await octokit.request('POST /repos/{owner}/{repo}/rulesets', {
@@ -163,22 +281,14 @@ export async function ensureRepositoryRuleset(octokit, owner, repo, desired) {
   }
 
   // List endpoint omits rules; fetch full ruleset to compare.
-  const full = await octokit.request('GET /repos/{owner}/{repo}/rulesets/{ruleset_id}', {
-    owner,
-    repo,
-    ruleset_id: found.id
-  });
+  const current = await readRuleset(octokit, owner, repo, found.id);
 
-  if (rulesetsMatch(full.data, desired)) {
+  const update = rulesetUpdate(`${owner}/${repo}`, current, desired, intended);
+  if (rulesetsMatch(current, update)) {
     return { action: 'unchanged', id: found.id };
   }
 
-  await octokit.request('PUT /repos/{owner}/{repo}/rulesets/{ruleset_id}', {
-    owner,
-    repo,
-    ruleset_id: found.id,
-    ...desired
-  });
+  await updateRuleset(octokit, owner, repo, current, update);
   getLogger().info(`✅ Updated ruleset "${desired.name}" on ${owner}/${repo}`);
   return { action: 'updated', id: found.id };
 }

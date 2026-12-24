@@ -128,7 +128,7 @@ describe('applyBranchProtection keeps per-repo contexts', () => {
   it('treats an unprotected branch (404) as no existing contexts', async () => {
     const octokit = {
       request: jest.fn().mockImplementation((route) => {
-        if (route.startsWith('GET ')) return Promise.reject(Object.assign(new Error('nf'), { status: 404 }));
+        if (route.startsWith('GET ')) return Promise.reject(Object.assign(new Error('Branch not protected'), { status: 404 }));
         return Promise.resolve({ status: 200, data: {} });
       })
     };

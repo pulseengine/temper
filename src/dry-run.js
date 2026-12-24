@@ -142,6 +142,10 @@ export function createDryRunOctokit(real, { minIntervalMs = 1000, cacheDir = nul
     request,
     paginate,
     isDryRun: true,
+    /** Keep the ruleset the last planned update was made for (scoped-sync.js). */
+    recordBase(ruleset) {
+      writes[writes.length - 1].base = ruleset;
+    },
     writes,
     stats,
     /** Take (and clear) the writes recorded since the last call. */

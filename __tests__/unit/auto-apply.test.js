@@ -38,10 +38,10 @@ describe('auto-apply after a report sweep (owner, 2026-12-02, option ii)', () =>
     expect(s.enforced).toEqual([]);
   });
 
-  it('writes only on listed repos, never opening stub PRs', async () => {
+  it('writes only on listed repos, with the required workflows a sync has', async () => {
     const s = spies();
     const res = await autoApply({}, 'pulseengine', ['drifty', 'clean', 'other'], withList(['drifty', 'clean']), s);
-    expect(s.enforced).toEqual([{ repo: 'drifty', workflows: 0 }, { repo: 'clean', workflows: 0 }]);
+    expect(s.enforced).toEqual([{ repo: 'drifty', workflows: REPO_CONFIG.standards.required_workflows.length }, { repo: 'clean', workflows: REPO_CONFIG.standards.required_workflows.length }]);
     expect(s.fetched).not.toContain('other');
     expect(res).toEqual([
       { repo: 'drifty', action: 'applied', scope: 'enforced', actions: ['ruleset "x": updated'] },

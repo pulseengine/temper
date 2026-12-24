@@ -215,6 +215,7 @@ describe('evaluateRepo', () => {
     const snap = compliantSnapshot('bare');
     snap.protection = err(404, 'Branch not protected');
     snap.branchRules.body = snap.branchRules.body.filter((r) => r.type !== 'required_status_checks');
+    snap.rulesets.items[0].rules = snap.rulesets.items[0].rules.filter((r) => r.type !== 'required_status_checks');
     snap.workflows = ok([{ name: 'ci.yml', path: '.github/workflows/ci.yml' }]);
     const f = evaluateRepo(snap, std()).findings.find((x) => x.rule === 'required_checks');
     expect(f).toMatchObject({ drift: true, fix: 'owner' });
@@ -724,7 +725,7 @@ describe('enforceStandards', () => {
       bypass_actors: [ADMIN] };
     snap.rulesets.items.push(foreign);
     snap.branchRules.body.push({ type: 'required_status_checks', ruleset_id: 300, parameters: foreign.rules[0].parameters });
-    const kit = recordingOctokit([snap.rulesets.items[0]]);
+    const kit = recordingOctokit([snap.rulesets.items[0], foreign]);
     await enforceStandards(kit, 'pulseengine', bp, snap, std(), {});
     const put = kit.calls.find((c) => c[0] === 'PUT /repos/{owner}/{repo}/rulesets/{ruleset_id}' && c[1].ruleset_id === 300);
     expect(put[1]).toMatchObject({ bypass_actors: [], rules: foreign.rules, name: 'their-ruleset' });
@@ -746,6 +747,8 @@ describe('enforceStandards', () => {
     const snap = compliantSnapshot('q');
     snap.protection.body.required_status_checks.strict = true;
     snap.branchRules.body.push({ type: 'merge_queue', ruleset_id: 55 });
+    snap.rulesets.items.push({ id: 55, name: 'queue', target: 'branch', enforcement: 'active', source_type: 'Repository', bypass_actors: [],
+      conditions: { ref_name: { include: ['~DEFAULT_BRANCH'], exclude: [] } }, rules: [{ type: 'merge_queue' }] });
     const kit = recordingOctokit([snap.rulesets.items[0]]);
     await enforceStandards(kit, 'pulseengine', bp, snap, std({ merge_queue_repos: ['q'] }), {});
     const patch = kit.calls.find((c) => c[0] === 'PATCH /repos/{owner}/{repo}/branches/{branch}/protection/required_status_checks');

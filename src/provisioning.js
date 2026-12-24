@@ -248,7 +248,7 @@ export async function provisionRepo(payload, { octokit, logger = getLogger() }) 
   // depending on whether the repo was template-generated or auto_init was used;
   // configureRepository handles both cases.
   const skipBranchScopedWork = !created.default_branch;
-  await configureRepository(octokit, created, undefined, { skipBranchScopedWork });
+  const configured = await configureRepository(octokit, created, undefined, { skipBranchScopedWork });
 
   await octokit.request('POST /repos/{owner}/{repo}/issues/{issue_number}/comments', {
     owner: sourceOwner,
@@ -256,13 +256,15 @@ export async function provisionRepo(payload, { octokit, logger = getLogger() }) 
     issue_number: sourceIssue,
     body:
       `✅ Repository created: ${created.html_url}\n\n` +
-      `Configuration applied. ` +
-      (skipBranchScopedWork
-        ? 'Branch-scoped configuration (templates, codeowners, dependabot) will be applied after the first push.'
-        : 'All standard files committed to default branch.')
+      (!configured.success
+        ? `❌ Configuration failed: ${configured.error}`
+        : `Configuration applied. ${skipBranchScopedWork
+          ? 'Branch-scoped configuration (templates, codeowners, dependabot) will be applied after the first push.'
+          : 'All standard files committed to default branch.'}`)
   });
 
-  // Close the source issue.
+  // Close the source issue; one whose configuration failed stays open.
+  if (!configured.success) return;
   await octokit.request('PATCH /repos/{owner}/{repo}/issues/{issue_number}', {
     owner: sourceOwner,
     repo: sourceRepo,

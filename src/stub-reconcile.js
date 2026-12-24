@@ -22,6 +22,7 @@
  * report as drift, and /configure-repo stays the manual path.
  */
 
+import { commandAllowlist } from './authorization.js';
 import { stubState } from './standards.js';
 
 export const STUB_RECONCILE_TASK = 'stub-reconcile';
@@ -108,7 +109,7 @@ export async function reconcileStub(octokit, task, { std, allowedUsers, applySta
   const { owner, repo, sha, defaultBranch, paths = [], commits = [] } = task || {};
   const refuse = (reason) => ({ applied: false, reason, actions: [] });
   if (!std?.enabled || std.stub_reconcile !== true) return refuse('standards.stub_reconcile off');
-  if (!Array.isArray(allowedUsers) || allowedUsers.length === 0) return refuse('allowed_command_users is empty');
+  if (!commandAllowlist({ allowed_command_users: allowedUsers })) return refuse('no usable allowed_command_users list');
   if (commits.length === 0 || paths.length === 0) return refuse('no stub commit in the task');
 
   // Every commit that touched the stub: verified, authored by an allowed user.

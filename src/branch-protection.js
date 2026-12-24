@@ -55,7 +55,7 @@ async function getExistingContexts(octokit, owner, repo, branch) {
     const rsc = data?.required_status_checks;
     return [...(rsc?.contexts || []), ...(rsc?.checks || []).map((c) => c.context)];
   } catch (error) {
-    if (error.status === 404) return [];
+    if (error.status === 404 && /branch not (protected|found)/i.test(error.message)) return [];
     throw error;
   }
 }

@@ -148,6 +148,9 @@ standards:
   # Per-repo required checks, where the repo requires none today. Names are
   # the check runs the repo's PR workflows actually report (verified on main
   # 2026-10-30). Every other repo carries over what it already requires.
+  # A sync never drops a check a repo requires. To retire one, take it out of
+  # this list, then out of the ruleset on GitHub; to rename one, add the new
+  # name first.
   repos:
     temper:
       # The 8 contexts branch protection requires (mirrored in
@@ -281,8 +284,7 @@ change_strategy:
 auto_merge:
   enabled: true
   on_dependabot: true
-  on_bot_users:
-    - thrum
+  on_bot_users: []
   merge_method: squash
   # Repos whose own session merges its Dependabot queue one PR at a time:
   # temper arms nothing and posts nothing there (coordinator, 2026-11-26).
@@ -388,11 +390,6 @@ readme_blocks:
   # module_path: "/usr/local/lib/temper-readme-blocks/0.1.0/readme-blocks-v0.1.0-wasm32-wasip1.wasm"
   # module_sha256: "75cde638b47ca5518d0d7018ecc6387e9b5af5bae74c74440394a64da27acc80"
   repos: []
-
-self_update:
-  enabled: true
-  repo: temper
-  branch: main
 
 dependabot_generation:
   enabled: true

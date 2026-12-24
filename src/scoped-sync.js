@@ -14,6 +14,7 @@
  */
 
 import { planOrg } from './plan.js';
+import { readRuleset, sameRuleset, updateRuleset } from './rulesets.js';
 
 export const WRITE_KINDS = Object.freeze([
   'merge', 'enforce_admins', 'signatures', 'branch_ruleset', 'tag_rulesets', 'labels'
@@ -65,12 +66,15 @@ export function scopePlan(results, kinds) {
   return results.map((r) => {
     const apply = [];
     const skipped = [];
+    // Auto-merge comes on only together with the planned required checks.
+    const checksHeld = !kinds.includes('branch_ruleset') && (r.writes || []).some((w) => writeKind(w) === 'branch_ruleset');
     for (const w of r.writes || []) {
       const kind = writeKind(w);
-      if (kinds.includes(kind)) apply.push({ ...w, kind });
+      const held = checksHeld && kind === 'merge' && w.body?.allow_auto_merge === true;
+      if (kinds.includes(kind) && !held) apply.push({ ...w, kind });
       else skipped.push({ kind, write: w });
     }
-    return { repo: r.repo, scope: r.scope, blocker: r.blocker || null, apply, skipped };
+    return { repo: r.repo, scope: r.scope, blocker: r.blocker || null, error: r.error || null, apply, skipped };
   });
 }
 
@@ -88,6 +92,12 @@ async function replay(octokit, w) {
   }
   const { owner, repo } = ownerRepo(w.url);
   const { method: _m, ...params } = w.body || {}; // eslint-disable-line no-unused-vars
+  if (routeKey(w).startsWith('PUT ')) { // the only PUT kind is a ruleset; it may have changed since the plan
+    const { ruleset_id, ...desired } = params;
+    const current = await readRuleset(octokit, owner, repo, ruleset_id);
+    if (!w.base || !sameRuleset(current, w.base)) throw new Error(`ruleset ${ruleset_id} of ${owner}/${repo} changed since the plan; plan again`);
+    return updateRuleset(octokit, owner, repo, current, desired);
+  }
   return octokit.request(routeKey(w), { ...params, owner, repo });
 }
 
@@ -116,6 +126,11 @@ export async function scopedSync(octokit, org, { repos, only = null, dryRun = fa
   const failed = [];
   if (!dryRun) {
     for (const s of scoped) {
+      // The plan stopped here, so its writes are not the whole plan (REQ-068).
+      if (s.error) {
+        failed.push({ repo: s.repo, kind: 'plan', method: 'PLAN', url: s.repo, error: s.error });
+        continue;
+      }
       if (s.scope !== 'enforced') continue;
       for (const w of s.apply) {
         try {
@@ -135,6 +150,10 @@ export async function scopedSync(octokit, org, { repos, only = null, dryRun = fa
 export function renderScoped({ kinds, scoped, missing }) {
   const lines = [`scope: ${kinds.join(', ')}`];
   for (const s of scoped) {
+    if (s.error) {
+      lines.push(`${s.repo}: not planned: ${s.error}`);
+      continue;
+    }
     const held = s.scope !== 'enforced' ? ` (not applied: scope ${s.scope}${s.blocker ? `; ${s.blocker}` : ''})` : '';
     lines.push(`${s.repo}: ${s.apply.length} write(s) in scope, ${s.skipped.length} outside${held}`);
     for (const w of s.apply) lines.push(`   -> [${w.kind}] ${w.method} ${w.url} ${JSON.stringify(w.body)}`);

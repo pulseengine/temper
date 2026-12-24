@@ -97,7 +97,12 @@ Access the dashboard at `/dashboard` when running with the standalone HTTP handl
 ## ChatOps Commands
 
 Comment on any issue or pull request to trigger a command. The commenter must
-be an organization member.
+be listed in `allowed_command_users` and be an organization member; without a
+usable list nobody can.
+
+temper changes nothing while `config.yml` cannot be read, is empty, or has no
+default `branch_protection` rules: `GET /health` then answers 503 with the
+reason, and temper reloads the file every minute until it is repaired.
 
 | Command | Description |
 |---------|-------------|
@@ -149,7 +154,7 @@ See [DEVELOPMENT.md](DEVELOPMENT.md) for the full development guide.
 ## Deployment
 
 - **Docker** — `npm run docker:build` builds the multi-stage Alpine image; push and run via your registry/orchestrator of choice.
-- **PM2** — production runs under PM2 (`pm2 start npm --name temper -- start`); self-update is wired so a push to `main` redeploys via the binary in `tools/self-update/`.
+- **PM2** — can run temper (`pm2 start npm --name temper -- start`). temper never updates or restarts itself; deploying a commit is a separate step.
 - **Netcup VPS** — current production target. Single host, 3.8 GB RAM, no swap; see `verify-netcup-deployment.sh` for the post-install checks.
 
 ## License

@@ -7,11 +7,13 @@ import {
   mergePullRequestRules,
   getTargetIssueLabels,
   getRulesetConfig,
-  isControlSurfaceRepo
+  isControlSurfaceRepo,
+  configProblem,
+  assertConfigUsable
 } from './config.js';
 import { applyBranchProtection } from './branch-protection.js';
 import { applyRulesetFromBranchProtection } from './rulesets.js';
-import { getStandards, fetchSnapshot, enforceStandards } from './standards.js';
+import { getStandards, fetchSnapshot, enforceStandards, snapshotProblem } from './standards.js';
 import { applyTemplates, applyCodeowners } from './templates.js';
 import { synchronizeIssueLabels } from './labels.js';
 import {
@@ -26,10 +28,8 @@ import {
  * branch mirrors upstream); private repos on GitHub Free are skipped for
  * branch enforcement, which their plan does not expose.
  */
-async function applyStandards(octokit, owner, repo, defaultBranch, protectionConfig, std, { skipWorkflows }) {
-  const snap = await fetchSnapshot(octokit, owner, repo);
-  const stdForRun = skipWorkflows ? { ...std, required_workflows: [] } : std;
-  const { evaluation, actions } = await enforceStandards(octokit, owner, protectionConfig, snap, stdForRun);
+async function applyStandards(octokit, owner, repo, defaultBranch, protectionConfig, std, snap) {
+  const { evaluation, actions } = await enforceStandards(octokit, owner, protectionConfig, snap, std);
   if (evaluation.scope === 'fork') {
     // Report-only: a ruleset requiring our signatures / non-fast-forward on a
     // fork's default branch breaks syncing it from upstream.
@@ -100,6 +100,7 @@ async function configureRepository(
   maybeRepo,
   { enqueueTask, skipBranchScopedWork = false } = {}
 ) {
+  if (configProblem()) return { success: false, error: `Nothing changed: ${configProblem()}` };
   const config = getConfig();
   const repoInfo = normalizeRepoInput(repoOrOwner, maybeRepo);
   const owner = repoInfo.owner.login;
@@ -118,11 +119,22 @@ async function configureRepository(
   try {
     getLogger().info(`Configuring repository: ${owner}/${repo} (skipBranchScopedWork=${skipBranchScopedWork})`);
 
+    // Read and check the protection before the first write (REQ-068).
+    const std = getStandards(config);
+    const useStandards = Boolean(config?.branch_protection) && std.enabled;
+    const snap = useStandards ? await fetchSnapshot(octokit, owner, repo) : null;
+    const protectionConfig = mergePullRequestRules(getBranchProtectionConfig(repoInfo) || {});
+    const problem = snap && snapshotProblem(snap, std, protectionConfig);
+    if (problem) {
+      getLogger().error({ repo: fullName }, `Nothing changed: ${problem}`);
+      return { success: false, error: `Nothing changed: ${problem}` };
+    }
+
     const mergeSettings = { ...getMergeSettings(repoInfo) };
     // With standards on, enforceStandards sets auto-merge after the managed
     // ruleset, and only where required checks exist; a blanket "on" here would
     // auto-merge PRs before CI on a repo with none (zwinger#86).
-    if (config?.branch_protection && getStandards(config).enabled) delete mergeSettings.allow_auto_merge;
+    if (useStandards) delete mergeSettings.allow_auto_merge;
     await octokit.request('PATCH /repos/{owner}/{repo}', {
       owner,
       repo,
@@ -130,14 +142,8 @@ async function configureRepository(
     });
 
     if (config?.branch_protection) {
-      const protectionConfig = mergePullRequestRules(
-        getBranchProtectionConfig(repoInfo) || {}
-      );
-      const std = getStandards(config);
-      if (std.enabled) {
-        await applyStandards(octokit, owner, repo, defaultBranch, protectionConfig, std, {
-          skipWorkflows: skipBranchScopedWork
-        });
+      if (useStandards) {
+        await applyStandards(octokit, owner, repo, defaultBranch, protectionConfig, std, snap);
       } else {
         await applyBranchEnforcement(octokit, owner, repo, defaultBranch, protectionConfig);
       }
@@ -224,6 +230,7 @@ async function configureRepository(
  * dependabot or file pushes. Used by the stub reconcile (stub-reconcile.js).
  */
 async function reconcileStandards(octokit, repoInfo) {
+  assertConfigUsable();
   const config = getConfig();
   const owner = repoInfo.owner.login;
   const repo = repoInfo.name;
@@ -231,7 +238,7 @@ async function reconcileStandards(octokit, repoInfo) {
   const std = getStandards(config);
   if (!config?.branch_protection || !std.enabled) return { skipped: 'standards off', actions: [] };
   const protectionConfig = mergePullRequestRules(getBranchProtectionConfig(repoInfo) || {});
-  return applyStandards(octokit, owner, repo, getDefaultBranch(repoInfo), protectionConfig, std, { skipWorkflows: false });
+  return applyStandards(octokit, owner, repo, getDefaultBranch(repoInfo), protectionConfig, std, await fetchSnapshot(octokit, owner, repo));
 }
 
 export {

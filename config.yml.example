@@ -6,7 +6,8 @@ organization: pulseengine
 # Bot mention name (without [bot] suffix - e.g., "temper" for @temper[bot])
 bot_name: temper
 
-# Users authorized to trigger commands (if empty, any org member can trigger)
+# Users authorized to trigger commands. They must also be organization members.
+# Without a usable list (missing, empty or malformed) nobody can.
 allowed_command_users:
   - avrabe
 

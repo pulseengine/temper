@@ -2,12 +2,13 @@ import path from 'path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'url';
 import { createDashboardHandler, DEPLOY_SHA } from './dashboard.js';
-import { getConfig, getControllerRepoConfig, getChatopsRepoConfig, isControlSurfaceRepo } from './config.js';
+import { configProblem, retryConfig, getConfig, getControllerRepoConfig, getChatopsRepoConfig, isControlSurfaceRepo } from './config.js';
 import { getLogger, setLogger } from './logger.js';
 import { dependabotAutoMergeDecision } from './dependabot-update-type.js';
 import { DEFAULT_REVIEW_PATHS, hasRequiredChecks, listPullRequestFiles, reviewPathHits } from './auto-merge-paths.js';
 import { configureRepository, reconcileStandards } from './repository.js';
 import { getStandards } from './standards.js';
+import { authorizeCommandUser, isAppBot, isConfiguredBot } from './authorization.js';
 import { stubPushTarget, stubTaskKey, reconcileStub, STUB_RECONCILE_TASK, STUB_RECONCILE_ATTEMPTS } from './stub-reconcile.js';
 import {
   checkOrganizationMembership,
@@ -27,7 +28,6 @@ import { ensureLabelsExist } from './labels.js';
 import { handleSignedCommitMerge, checkPRMergeStrategy } from './merge-strategy.js';
 import { reviewPullRequest, isReviewEnabled, reviewStatus, updateReviewStatus, setRateLimitStore } from './ai-review.js';
 import { isProcessed, markProcessed, setIdempotencyStore } from './idempotency.js';
-import { triggerSelfUpdate } from './self-update.js';
 import { defaultQueue } from './queue.js';
 import { applySecurityMiddleware } from './middleware.js';
 import { initTaskStore } from './task-store.js';
@@ -96,11 +96,18 @@ async function handleChatopsIssue(context, label, sender, issue, repository) {
   const issueNumber = issue.number;
   const targetOrg = config?.organization || owner;
 
-  const allowedUsers = config?.allowed_command_users || [];
-  if (allowedUsers.length > 0 && !allowedUsers.includes(sender?.login)) {
+  const auth = authorizeCommandUser(config, sender?.login);
+  if (!auth.ok) {
     await issueOps.createComment(context.octokit, {
       owner, repo, issue_number: issueNumber,
-      body: `❌ You are not authorised to trigger ChatOps. Allowed: ${allowedUsers.join(', ')}.`
+      body: `❌ You are not authorised to trigger ChatOps (${auth.reason}).`
+    });
+    return;
+  }
+  if (!(await checkOrganizationMembership(context.octokit, owner, sender.login))) {
+    await issueOps.createComment(context.octokit, {
+      owner, repo, issue_number: issueNumber,
+      body: '❌ You must be a member of the organisation to trigger ChatOps.'
     });
     return;
   }
@@ -209,6 +216,7 @@ function createCustomRoutesHandler() {
     if (req.method === 'GET' && pathname === '/health') {
       applySecurityHeaders(res);
       const probe = evaluateHealth({
+        configProblem: configProblem(),
         scheduler: _scheduler,
         kv: _dedupStore,
         dataDir: _dataDir
@@ -259,7 +267,17 @@ function registerApp(app, options = {}) {
   }
 
   const { getRouter, addHandler } = options;
-  app.on('repository.created', async (context) => {
+
+  // REQ-067: with an unusable configuration no event reaches its handler. The
+  // delivery is not marked processed, so it can be redelivered later.
+  const on = (event, handler) => app.on(event, async (context) => {
+    if (retryConfig()) return handler(context);
+    if (context.log) setLogger(context.log);
+    getLogger().error({ event, repo: context.payload?.repository?.full_name, problem: configProblem() },
+      'Configuration unusable: event not handled, nothing changed');
+    if (event === 'repository.created') deferNewRepository(context.payload.repository);
+  });
+  on('repository.created', async (context) => {
     if (context.log) setLogger(context.log);
     const deliveryId = context.id;
     if (deliveryId && isProcessed(deliveryId)) {
@@ -330,6 +348,7 @@ function registerApp(app, options = {}) {
         enqueueTask: getEnqueueTask(),
         skipBranchScopedWork: !branchReady
       });
+      if (!result.success) deferNewRepository(repository);
 
       if (repository.has_issues) {
         try {
@@ -356,7 +375,7 @@ function registerApp(app, options = {}) {
 
   // Issue-driven repo provisioning (Cut A): user files an issue in the
   // controller repo with the issue form; we validate and enqueue.
-  app.on('issues.opened', async (context) => {
+  on('issues.opened', async (context) => {
     if (context.log) setLogger(context.log);
     const deliveryId = context.id;
     if (deliveryId && isProcessed(deliveryId)) return;
@@ -410,11 +429,11 @@ function registerApp(app, options = {}) {
       // gate before this commit (Bug #4 in `docs/agent-fleet/bugs.md`).
       // Anyone able to file a labelled issue could trigger repo creation.
       const config = getConfig();
-      const allowedUsers = config?.allowed_command_users || [];
-      if (allowedUsers.length > 0 && !allowedUsers.includes(senderLogin)) {
+      const auth = authorizeCommandUser(config, senderLogin);
+      if (!auth.ok) {
         await issueOps.createComment(context.octokit, {
           owner, repo, issue_number: issue.number,
-          body: `❌ You are not authorised to provision repos. Allowed users: ${allowedUsers.join(', ')}.`
+          body: `❌ You are not authorised to provision repos (${auth.reason}).`
         });
         if (deliveryId) markProcessed(deliveryId);
         return;
@@ -484,7 +503,7 @@ function registerApp(app, options = {}) {
     }
   });
 
-  app.on('issue_comment.created', async (context) => {
+  on('issue_comment.created', async (context) => {
     if (!context.octokit) { return; }
     if (context.log) setLogger(context.log);
     const deliveryId = context.id;
@@ -537,8 +556,7 @@ function registerApp(app, options = {}) {
     }
 
     // Check if user is allowed to run commands
-    const allowedUsers = config?.allowed_command_users || [];
-    const isAllowedUser = allowedUsers.length === 0 || allowedUsers.includes(senderLogin);
+    const auth = authorizeCommandUser(config, senderLogin);
 
     const requireOrgMember = async () => {
       const isOrgMember = await checkOrganizationMembership(
@@ -560,12 +578,12 @@ function registerApp(app, options = {}) {
     };
 
     const requireAllowedUser = async () => {
-      if (!isAllowedUser) {
+      if (!auth.ok) {
         await issueOps.createComment(context.octokit,{
           owner,
           repo,
           issue_number: issueNumber,
-          body: `❌ You are not authorized to use this command. Allowed users: ${allowedUsers.join(', ')}`
+          body: `❌ You are not authorized to use this command (${auth.reason}).`
         });
         if (deliveryId) markProcessed(deliveryId);
         return false;
@@ -919,7 +937,7 @@ function registerApp(app, options = {}) {
     const { repository } = context.payload;
     const owner = repository.owner.login;
     const repo = repository.name;
-    const sender = context.payload.sender?.login || "";
+    const sender = context.payload.sender;
 
     // Auto-merge for Dependabot and bot PRs
     const autoMerge = config?.auto_merge;
@@ -930,10 +948,8 @@ function registerApp(app, options = {}) {
       getLogger().info({ pr: pr.number, repo }, "Auto-merge skipped: repo is in auto_merge.skip_repos");
     }
     if (autoMerge?.enabled && !skipRepo) {
-      const isDependabot = sender === "dependabot[bot]" && autoMerge.on_dependabot;
-      const isBotUser = (autoMerge.on_bot_users || []).some(
-        bot => sender === bot || sender === bot + "[bot]"
-      );
+      const isDependabot = isAppBot(sender, 'dependabot') && autoMerge.on_dependabot;
+      const isBotUser = isConfiguredBot(sender, autoMerge.on_bot_users);
 
       // Dependabot PRs auto-merge only when every update is non-breaking
       // (temper#71). A major — or a 0.x minor, which Cargo and npm treat as
@@ -1025,7 +1041,7 @@ function registerApp(app, options = {}) {
 
       if (((isDependabot && !refusedDependabot) || isBotUser) && !refusedPaths && !refusedChecks) {
         const mergeMethod = autoMerge.merge_method || "squash";
-        getLogger().info({ pr: pr.number, sender, mergeMethod, event: eventName }, "Enabling auto-merge");
+        getLogger().info({ pr: pr.number, sender: sender.login, mergeMethod, event: eventName }, "Enabling auto-merge");
 
         try {
           const query = `mutation($prId: ID!, $mergeMethod: PullRequestMergeMethod!) {
@@ -1051,11 +1067,7 @@ function registerApp(app, options = {}) {
 
     // Auto AI review on new PRs (skip bot/dependabot PRs — they auto-merge
     // and the small model hallucinates on lockfile diffs)
-    const isBotPR = sender === "dependabot[bot]" ||
-      sender.endsWith("[bot]") ||
-      (config?.auto_merge?.on_bot_users || []).some(
-        bot => sender === bot || sender === bot + "[bot]"
-      );
+    const isBotPR = sender?.type === 'Bot';
 
     if (isReviewEnabled(config) && !isBotPR) {
       try {
@@ -1110,28 +1122,24 @@ function registerApp(app, options = {}) {
     if (deliveryId) markProcessed(deliveryId);
   };
 
-  app.on('pull_request.opened', dedupeDelivery((context) => handlePullRequestOpenedOrReopened(context, 'opened')));
-  app.on('pull_request.reopened', dedupeDelivery((context) => handlePullRequestOpenedOrReopened(context, 'reopened')));
+  on('pull_request.opened', dedupeDelivery((context) => handlePullRequestOpenedOrReopened(context, 'opened')));
+  on('pull_request.reopened', dedupeDelivery((context) => handlePullRequestOpenedOrReopened(context, 'reopened')));
 
   // Re-review on force-push / new commits. supersedePreviousReviews inside
   // reviewPullRequest hides the previous bot comment so the PR shows only
   // the latest review. We deliberately skip the auto-merge and dependabot
   // checks — those decisions don't change when the diff is updated, only
   // when the PR is created or revived.
-  app.on('pull_request.synchronize', dedupeDelivery(async (context) => {
+  on('pull_request.synchronize', dedupeDelivery(async (context) => {
     if (context.log) setLogger(context.log);
     const config = getConfig();
     const pr = context.payload.pull_request;
     const { repository } = context.payload;
     const owner = repository.owner.login;
     const repo = repository.name;
-    const sender = pr.user?.login || "";
+    const sender = pr.user;
 
-    const isBotPR = sender === "dependabot[bot]" ||
-      sender.endsWith("[bot]") ||
-      (config?.auto_merge?.on_bot_users || []).some(
-        bot => sender === bot || sender === bot + "[bot]"
-      );
+    const isBotPR = sender?.type === 'Bot';
 
     if (!isReviewEnabled(config) || isBotPR) return;
 
@@ -1147,7 +1155,7 @@ function registerApp(app, options = {}) {
     }
   }));
 
-  app.on('pull_request.closed', async (context) => {
+  on('pull_request.closed', async (context) => {
     if (context.log) setLogger(context.log);
     const deliveryId = context.id;
     if (deliveryId && isProcessed(deliveryId)) {
@@ -1167,7 +1175,7 @@ function registerApp(app, options = {}) {
     if (deliveryId) markProcessed(deliveryId);
   });
 
-  app.on('push', async (context) => {
+  on('push', async (context) => {
     if (context.log) setLogger(context.log);
     const deliveryId = context.id;
     if (deliveryId && isProcessed(deliveryId)) {
@@ -1179,7 +1187,6 @@ function registerApp(app, options = {}) {
 
     // A required workflow's stub reached a default branch: queue the checks
     // and the standards enforcement (standards.stub_reconcile, off by default).
-    // Never in the way of the self-update below.
     try {
       const stub = stubPushTarget(context.payload, getStandards(config), { isControlSurface: isControlSurfaceRepo });
       if (stub.target && _taskStore) {
@@ -1190,27 +1197,6 @@ function registerApp(app, options = {}) {
     } catch (err) {
       getLogger().error({ err: err.message }, 'stub-reconcile: could not queue');
     }
-
-    const selfUpdate = config?.self_update;
-    if (!selfUpdate?.enabled) {
-      if (deliveryId) markProcessed(deliveryId);
-      return;
-    }
-
-    const { repository, ref } = context.payload;
-    const expectedRef = `refs/heads/${selfUpdate.branch || 'main'}`;
-
-    if (repository.name !== selfUpdate.repo || ref !== expectedRef) {
-      if (deliveryId) markProcessed(deliveryId);
-      return;
-    }
-
-    getLogger().info(
-      { repo: repository.name, ref },
-      'Push to own repo detected — triggering self-update'
-    );
-
-    triggerSelfUpdate(getLogger());
 
     if (deliveryId) markProcessed(deliveryId);
   });
@@ -1223,6 +1209,7 @@ function registerApp(app, options = {}) {
 
     router.get('/health', (req, res) => {
       const probe = evaluateHealth({
+        configProblem: configProblem(),
         scheduler: _scheduler,
         kv: _dedupStore,
         dataDir: _dataDir
@@ -1264,7 +1251,7 @@ function registerApp(app, options = {}) {
   const inTest = process.env.NODE_ENV === 'test' || process.env.JEST_WORKER_ID !== undefined;
   if (!options.skipPersistence && !inTest) {
     initPersistence();
-    initScheduler(app);
+    startWhenConfigured(app);
   }
 }
 
@@ -1305,6 +1292,34 @@ function initPersistence() {
   }
 }
 
+/** Queue a new repository that could not be configured yet. */
+function deferNewRepository(repository) {
+  const owner = repository?.owner?.login;
+  if (!_taskStore || !owner) return;
+  // The id keeps an old task for a deleted repository of the same name from
+  // swallowing this one: task keys are unique for good.
+  _taskStore.enqueue('reconcile-repo', `reconcile-repo:${owner}/${repository.name}:${repository.id}`, { owner, repo: repository.name });
+}
+
+/**
+ * Start the scheduler, or, while the configuration is unusable, only open the
+ * task store and try again every `retryMs` until it can start (REQ-067).
+ */
+function startWhenConfigured(app, { start = initScheduler, retryMs = 60 * 1000 } = {}) {
+  if (retryConfig()) {
+    start(app);
+    return;
+  }
+  const store = initTaskStore(path.join(getDataDir(), 'tasks.db'));
+  _taskStore = store;
+  const timer = setInterval(() => {
+    if (!retryConfig()) return;
+    clearInterval(timer);
+    start(app, store);
+  }, retryMs);
+  timer.unref?.();
+}
+
 /**
  * Initialize the task store and scheduler. Probot installation tokens expire
  * after 1 hour, so the scheduler is given a factory that mints a fresh
@@ -1312,7 +1327,7 @@ function initPersistence() {
  *
  * @param {object} app - Probot app instance
  */
-function initScheduler(app) {
+function initScheduler(app, store = null) {
   const config = getConfig();
   const schedulerConfig = config.scheduler || {};
   const targetOrg = config?.organization || process.env.ORGANIZATION;
@@ -1323,7 +1338,7 @@ function initScheduler(app) {
   }
 
   const dbPath = path.join(getDataDir(), 'tasks.db');
-  _taskStore = initTaskStore(dbPath);
+  _taskStore = store || initTaskStore(dbPath);
 
   // Per-tick factory: get app-level octokit, look up installation for the org,
   // mint installation-scoped octokit. Keeps installation tokens fresh.
@@ -1367,9 +1382,17 @@ function initScheduler(app) {
 
   _scheduler.registerHandler('reconcile-repo', async (payload, { octokit: kit, logger }) => {
     const { owner, repo } = payload;
+    if (owner !== targetOrg) {
+      logger.warn({ repo: `${owner}/${repo}` }, 'Scheduler: not in the target organization, skipping');
+      return;
+    }
     logger.info(`Scheduler: reconciling ${owner}/${repo}`);
     // Re-run full configuration. configureRepository is itself idempotent.
     const repoData = await kit.request('GET /repos/{owner}/{repo}', { owner, repo });
+    if (repoData.data?.owner?.login !== targetOrg) {
+      logger.warn({ repo: `${owner}/${repo}` }, 'Scheduler: moved to another organization, skipping');
+      return;
+    }
     const result = await configureRepository(kit, repoData.data, undefined, {
       enqueueTask: (type, key, p, opts) => _taskStore.enqueue(type, key, p, opts)
     });
@@ -1382,7 +1405,7 @@ function initScheduler(app) {
     const config = getConfig();
     const res = await reconcileStub(kit, payload, {
       std: getStandards(config),
-      allowedUsers: config?.allowed_command_users || [],
+      allowedUsers: config?.allowed_command_users,
       applyStandards: async (owner, repo) => {
         const repoData = await kit.request('GET /repos/{owner}/{repo}', { owner, repo });
         return reconcileStandards(kit, repoData.data);
@@ -1474,6 +1497,7 @@ export {
   createCustomRoutesHandler,
   applySecurityHeaders,
   initScheduler,
+  startWhenConfigured,
   getTaskStore,
   getScheduler
 };

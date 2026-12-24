@@ -59,7 +59,6 @@ updates:
     directories:
       - /triage
       - /eval/review-bench/revmatch
-      - /tools/self-update
     schedule:
       interval: monthly
       time: "02:00"

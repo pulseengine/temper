@@ -17,6 +17,16 @@ artifacts:
         target: REQ-008
       - type: satisfies
         target: REQ-009
+      - type: satisfies
+        target: REQ-022
+      - type: satisfies
+        target: REQ-001
+      - type: satisfies
+        target: REQ-023
+      - type: satisfies
+        target: REQ-067
+      - type: satisfies
+        target: REQ-068
 
   - id: FEAT-002
     type: feature
@@ -89,3 +99,17 @@ artifacts:
         target: REQ-052
       - type: satisfies
         target: REQ-053
+
+  - id: FEAT-010
+    type: feature
+    title: temper's own merge gate
+    status: implemented
+    release: v1.1.0
+    description: >
+      The rules on temper's own main: eight required checks behind a merge
+      queue, one of which fails on an npm advisory.
+    links:
+      - type: satisfies
+        target: REQ-002
+      - type: satisfies
+        target: REQ-003
