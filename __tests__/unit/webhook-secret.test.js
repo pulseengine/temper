@@ -5,6 +5,7 @@ jest.mock('../../src/logger.js', () => {
 
 import { assertWebhookSecret } from '../../src/app.js';
 
+// rivet: verifies VER-007
 describe('assertWebhookSecret (Bug #2 — trust-boundary fail-fast)', () => {
   it('throws when WEBHOOK_SECRET is missing', () => {
     expect(() => assertWebhookSecret({})).toThrow(/required/i);

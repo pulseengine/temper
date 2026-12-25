@@ -5,7 +5,7 @@ artifacts:
   - id: VER-007
     type: verification
     title: assertWebhookSecret fail-fast unit tests
-    status: implemented
+    status: verified
     fields:
       method: automated-test
       test-name: "assertWebhookSecret (Bug #2 — trust-boundary fail-fast)"
@@ -17,7 +17,7 @@ artifacts:
   - id: VER-008
     type: verification
     title: Dashboard bearer-token auth gate unit tests
-    status: implemented
+    status: verified
     fields:
       method: automated-test
       test-name: "dashboard auth gate (Bug #3)"
@@ -29,7 +29,7 @@ artifacts:
   - id: VER-009
     type: verification
     title: ChatOps and provisioning authorization integration tests
-    status: implemented
+    status: verified
     fields:
       method: automated-test
       test-name: "issues.opened (controller-repo provisioning); requireOrgMember (via /configure-repo)"
@@ -41,7 +41,7 @@ artifacts:
   - id: VER-010
     type: verification
     title: sanitizeAIOutput integration tests
-    status: implemented
+    status: verified
     fields:
       method: automated-test
       test-name: "sanitizeAIOutput"
@@ -53,7 +53,7 @@ artifacts:
   - id: VER-011
     type: verification
     title: Tarball extraction and symlink-escape unit tests
-    status: implemented
+    status: verified
     fields:
       method: automated-test
       test-name: "extractTarballBuffer; assertNoEscapingSymlinks"
@@ -77,7 +77,7 @@ artifacts:
   - id: VER-013
     type: verification
     title: temper-report.v1 contract, atomic write and sweep tests
-    status: implemented
+    status: verified
     description: >
       Accepts warte's own sample report and refuses each of warte's negative
       cases; maps standards findings with positive and negative controls;
@@ -93,7 +93,7 @@ artifacts:
   - id: VER-014
     type: verification
     title: gate-skip rule tests with positive and negative controls
-    status: implemented
+    status: verified
     fields:
       method: automated-test
       test-name: "gate-skip.test.js; report.test.js fail-open skipped required check"
@@ -105,7 +105,7 @@ artifacts:
   - id: VER-015
     type: verification
     title: gate-probe self-test (fail-open detector caught, fail-closed passes, errors fail closed)
-    status: implemented
+    status: verified
     fields:
       method: automated-test
       test-name: "test_gate_probe.py"
@@ -138,7 +138,7 @@ artifacts:
   - id: VER-030
     type: verification
     title: gate-skip on reusable-workflow contexts, with planted fail-open shapes
-    status: implemented
+    status: verified
     description: >
       temper#100. Fixtures follow jig's ci.yml + required.yml. Positive
       control: "required / verdict" resolves and is clean. Planted: a gate
@@ -160,7 +160,7 @@ artifacts:
   - id: VER-031
     type: verification
     title: gate-skip reads same-org sha-pinned remote reusable workflows, and only those
-    status: implemented
+    status: verified
     description: >
       temper#103. fetchSnapshot reads a remote reusable workflow only when it
       is in the repository's org and pinned to a full lowercase commit sha,
@@ -186,7 +186,7 @@ artifacts:
   - id: VER-033
     type: verification
     title: verdict_unbaselined requires one required jig verdict to host the baseline at the same sha
-    status: implemented
+    status: verified
     description: >
       temper#106, for jig v0.1.4 split verdicts (required.yml inputs
       self-job and baseline-job). Fixtures follow relay's planned
@@ -297,7 +297,7 @@ artifacts:
   - id: VER-039
     type: verification
     title: The generator emits the fleet grouped template shape
-    status: implemented
+    status: verified
     description: >
       Unit tests on buildDependabotYaml: repeated directories of one
       ecosystem collapse into one entry with a deduplicated directories:
@@ -319,7 +319,7 @@ artifacts:
   - id: VER-040
     type: verification
     title: Auto-merge is not armed on a PR that changes a release workflow
-    status: implemented
+    status: verified
     description: >
       pull_request.opened tests: a non-breaking grouped actions PR that
       changes release.yml is not armed and the comment names only that path;
@@ -342,7 +342,7 @@ artifacts:
   - id: VER-041
     type: verification
     title: Accepted deviations and the tag standard report with warte's codes and are never written
-    status: implemented
+    status: verified
     description: >
       standards.test.js: enforce_admins off and 0 approvals give accepted
       findings and no drift under config.yml, and drift with no deviation
@@ -373,7 +373,7 @@ artifacts:
   - id: VER-042
     type: verification
     title: Auto-merge skips listed repos and branches without a required status check
-    status: implemented
+    status: verified
     description: >
       pull_request.opened tests: in a skip_repos repo, a non-breaking and a
       breaking Dependabot PR and a thrum PR arm nothing and post no comment;
@@ -396,7 +396,7 @@ artifacts:
   - id: VER-043
     type: verification
     title: required-contexts.txt comments and blank lines are skipped and an empty file is refused
-    status: implemented
+    status: verified
     description: >
       Unit tests for parseRequiredContexts: a '#' header, an indented '#'
       line, blank lines and CRLF endings yield only the contexts; a '#' later
@@ -778,7 +778,7 @@ artifacts:
   - id: VER-060
     type: verification
     title: Every command path refuses without a usable allowlist, and only the named App counts as a bot
-    status: implemented
+    status: verified
     description: >
       __tests__/integration/authorization.test.js drives a slash command, a
       ChatOps issue form and a provisioning request through the registered
@@ -800,7 +800,7 @@ artifacts:
   - id: VER-061
     type: verification
     title: A push to temper's main starts no process, and the shipped config has no self_update block
-    status: implemented
+    status: verified
     description: >
       __tests__/integration/no-self-update.test.js sends a push event for
       refs/heads/main of pulseengine/temper through the registered handler
@@ -838,7 +838,7 @@ artifacts:
   - id: VER-063
     type: verification
     title: With 27 unusable configurations temper sends no request, and it resumes once the file is repaired
-    status: implemented
+    status: verified
     description: >
       __tests__/integration/config-strict.test.js loads real files: missing,
       not YAML, empty, not a mapping, with missing, empty or misspelt
@@ -908,7 +908,7 @@ artifacts:
   - id: VER-092
     type: verification
     title: The documents describe commands and updates as they are
-    status: implemented
+    status: verified
     description: >
       The README, DEVELOPMENT.md and config.yml.example name both conditions
       for a command; neither they nor the quickstart describe a self-update.
@@ -925,7 +925,7 @@ artifacts:
   - id: VER-093
     type: verification
     title: A plan starts with the repositories nothing protects
-    status: implemented
+    status: verified
     description: >
       On fake answers: a repository without a rule, one under report_only, a
       fork, a private one on a plan without rules, a ruleset switched off, a

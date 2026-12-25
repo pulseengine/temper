@@ -180,6 +180,7 @@ describe('ai-review', () => {
   // sanitizeAIOutput
   // =========================================================================
 
+  // rivet: verifies VER-010
   describe('sanitizeAIOutput', () => {
     it('strips workflow commands', () => {
       const input = 'Some text\n::set-output name=foo::bar\nMore text';

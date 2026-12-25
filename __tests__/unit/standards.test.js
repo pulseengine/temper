@@ -164,6 +164,7 @@ describe('config.yml standards', () => {
   });
 });
 
+// rivet: verifies VER-041
 describe('evaluateRepo', () => {
   it('positive control: a compliant repo has no drift', () => {
     const ev = evaluateRepo(compliantSnapshot(), std());

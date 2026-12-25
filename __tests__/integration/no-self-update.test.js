@@ -18,6 +18,7 @@ import { _setConfigForTesting } from '../../src/config.js';
 
 const ROOT = path.resolve(__dirname, '..', '..');
 
+// rivet: verifies VER-061
 it('REQ-001: a push to temper\'s main starts no process, even with a leftover self_update block', async () => {
   _setConfigForTesting({ self_update: { enabled: true, repo: 'temper', branch: 'main' } });
   const handlers = {};

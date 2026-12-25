@@ -140,7 +140,7 @@ artifacts:
     status: draft
     description: >
       Non-PR-triggered workflows, uncompiled cargo features (#67) or a
-      breaking version bump (semver-major handled by #72).
+      breaking version bump (semver-major has its own requirement).
     fields:
       cia-impact: [integrity]
       severity: high

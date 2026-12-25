@@ -13,7 +13,7 @@ artifacts:
   - id: REQ-001
     type: requirement
     title: temper SHALL NOT update, rebuild or restart itself
-    status: implemented
+    status: verified
     release: v1.1.0
     description: >
       Deployment is a separate step by commit, outside the running service.
@@ -108,7 +108,7 @@ artifacts:
   - id: REQ-007
     type: requirement
     title: temper SHALL refuse to start without a non-default WEBHOOK_SECRET
-    status: implemented
+    status: verified
     release: v1.1.0
     fields:
       priority: must
@@ -121,7 +121,7 @@ artifacts:
   - id: REQ-008
     type: requirement
     title: Dashboard actions and JSON APIs SHALL require the DASHBOARD_TOKEN bearer and refuse when it is unset
-    status: implemented
+    status: verified
     release: v1.1.0
     fields:
       priority: must
@@ -136,9 +136,9 @@ artifacts:
     type: requirement
     title: Comment ChatOps and issues.opened provisioning SHALL check org membership as well as allowed_command_users
     description: >
-      Implemented for those two paths. The empty-allowlist fail-open and the
-      issue-form path without a membership check are tracked separately.
-    status: implemented
+      Implemented for those two paths. The other command paths have a
+      requirement of their own.
+    status: verified
     release: v1.1.0
     fields:
       priority: must
@@ -152,7 +152,7 @@ artifacts:
   - id: REQ-010
     type: requirement
     title: AI review output SHALL be sanitized of workflow commands, HTML and live @mentions before posting
-    status: implemented
+    status: verified
     release: v1.1.0
     fields:
       priority: must
@@ -166,7 +166,7 @@ artifacts:
   - id: REQ-011
     type: requirement
     title: PR tarball extraction SHALL reject path traversal and escaping symlinks
-    status: implemented
+    status: verified
     release: v1.1.0
     fields:
       priority: must
@@ -337,7 +337,7 @@ artifacts:
   - id: REQ-022
     type: requirement
     title: Authorization SHALL fail closed on an empty allowlist or unreadable config, on every path, and bots SHALL be identified by account type and App login
-    status: implemented
+    status: verified
     release: v1.1.0
     description: >
       src/authorization.js is the one place that decides. Slash commands,
@@ -356,7 +356,7 @@ artifacts:
   - id: REQ-023
     type: requirement
     title: No push event SHALL be able to choose the commit temper runs
-    status: implemented
+    status: verified
     release: v1.1.0
     description: >
       No webhook reaches a deployment, so there is no commit for
@@ -459,7 +459,7 @@ artifacts:
   - id: REQ-030
     type: requirement
     title: temper SHALL publish compliance as a temper-report.v1 file that warte's parser accepts, written atomically and only after a completed sweep
-    status: implemented
+    status: verified
     release: v1.1.0
     description: >
       The contract is warte's parser (warte src/temper/report.rs): closed
@@ -479,7 +479,7 @@ artifacts:
   - id: REQ-031
     type: requirement
     title: temper SHALL report every required check that a skipped job can satisfy for a change that matters, and SHALL provide a probe that runs each declared change detector on controls
-    status: implemented
+    status: verified
     release: v1.1.0
     description: >
       Phase 1, report only (owner decision 2026-11-08). Static rules in
@@ -600,7 +600,7 @@ artifacts:
   - id: REQ-046
     type: requirement
     title: A generated dependabot.yml SHALL follow the fleet grouped template, one entry per ecosystem with lockstep groups before minor-patch and majors ungrouped
-    status: implemented
+    status: verified
     release: v1.1.0
     description: >
       The fleet template is pulseengine/rivet's .github/dependabot.yml (owner
@@ -647,7 +647,7 @@ artifacts:
   - id: REQ-047
     type: requirement
     title: temper SHALL NOT enable auto-merge on a PR that changes a release workflow, and SHALL NOT enable it when the PR's files cannot be read
-    status: implemented
+    status: verified
     release: v1.1.0
     description: >
       Owner rule 2026-11-25, after temper armed auto-merge on relay#726, a
@@ -672,7 +672,7 @@ artifacts:
   - id: REQ-048
     type: requirement
     title: A difference from the standard that the owner accepted SHALL be reported as divergent_declared and SHALL NOT be written
-    status: implemented
+    status: verified
     release: v1.1.0
     description: >
       standards.accepted_deviations lists them (enforce_admins,
@@ -695,7 +695,7 @@ artifacts:
   - id: REQ-049
     type: requirement
     title: temper SHALL NOT enable auto-merge in a repo whose own session merges its queue, nor on a base branch with no required status check
-    status: implemented
+    status: verified
     release: v1.1.0
     description: >
       Coordinator, 2026-11-26, after temper armed auto-merge on
@@ -719,7 +719,7 @@ artifacts:
   - id: REQ-050
     type: requirement
     title: temper SHALL read a repo's required-contexts.txt with sieve's comment rules and SHALL refuse a file that lists no context
-    status: implemented
+    status: verified
     release: v1.1.0
     description: >
       Coordinator, 2026-11-26, after sieve v0.4.5 began treating '#' lines as
@@ -1258,7 +1258,7 @@ artifacts:
   - id: REQ-067
     type: requirement
     title: temper SHALL change nothing unless it could read a complete configuration, SHALL report that, and SHALL try again
-    status: implemented
+    status: verified
     release: v1.1.0
     description: >
       Owner decision relayed by pulseengine.eu, 2026-12-22. A configuration is
@@ -1365,7 +1365,7 @@ artifacts:
   - id: REQ-091
     type: requirement
     title: A plan SHALL name first the repositories whose default branch nothing protects
-    status: implemented
+    status: verified
     release: v1.1.0
     description: >
       The plan and the audit start with the repositories whose default branch

@@ -1,5 +1,6 @@
 import { parseRequiredContexts } from '../../src/required-contexts.js';
 
+// rivet: verifies VER-043
 describe('parseRequiredContexts', () => {
   it('reads one context per line', () => {
     expect(parseRequiredContexts('test\nlint\nci\n')).toEqual(['test', 'lint', 'ci']);
