@@ -377,8 +377,8 @@ artifacts:
     description: >
       Must be done before AI review is switched on. rivet runs via execFile
       with no env option (src/rivet-oracle.js) over a pull request's files, so
-      it inherits temper's whole environment. It runs only as part of AI
-      review, which is off. The updater half of this requirement went away
+      it inherits temper's whole environment. It has its own switch,
+      rivet_oracle.enabled, apart from ai_review.enabled. The updater half of this requirement went away
       with self-update.
     fields:
       priority: must
@@ -1293,18 +1293,18 @@ artifacts:
       missing. Every ruleset update reads the ruleset again, keeps the further
       settings of a rule temper configures, and is refused if it would take
       away a ref, a rule, a required check or its app, strict or a review
-      setting. On purpose, bypass actors are removed and never added, checks
-      temper names itself are bound to its app, and strict goes where the
-      branch had a merge queue when temper read it. A person takes a rule out
-      on GitHub, and a sync keeps what it finds. A scoped sync updates a
-      ruleset only while it is the one it was planned for. GitHub has no
-      conditional ruleset update, so a change in the moment between the last
-      read and the write is not seen. If only that last read fails, that
-      ruleset is not written; what was written before stays. Forks,
-      report-only repositories and private repositories without the paid plan
-      get no rules, so theirs are not checked. A sync with a failed repository
-      is not reported as a success, and a new repository that could not be set
-      up is queued.
+      setting. On purpose, bypass actors are removed (those a release may need
+      stay) and never added, checks temper names itself are bound to its app,
+      and strict goes where the branch had a merge queue when temper read it.
+      A person takes a rule out on GitHub, and a sync keeps what it finds. A
+      scoped sync updates a ruleset only while it is the one it was planned
+      for. GitHub has no conditional ruleset update, so a change in the moment
+      between the last read and the write is not seen. If only that last read
+      fails, that ruleset is not written; what was written before stays.
+      Forks, report-only repositories and private repositories without the
+      paid plan get no rules, so theirs are not checked. A sync with a failed
+      repository is not reported as a success, and a new repository that could
+      not be set up is queued.
     fields:
       priority: must
       category: functional
@@ -1314,6 +1314,72 @@ artifacts:
         target: SC-002
       - type: derives-from
         target: SC-010
+
+  - id: REQ-080
+    type: requirement
+    title: temper SHALL refuse a sync that would take a bypass a release may depend on, and SHALL say that it would stop releases
+    status: implemented
+    release: v1.1.0
+    description: >
+      An app or a deploy key that may bypass a ruleset, anyone but the
+      standard's own actors in a tag ruleset, and an app classic protection
+      exempts can be part of a release. With standards enabled, temper checks
+      before the first write that the sync takes no such bypass away, and
+      that a ruleset it creates, switches on, or gives a new kind of rule or
+      a new ref does not newly bind such an actor of another active ruleset
+      on the same refs, or an app that classic protection exempts. Nor does
+      it add a check that such an actor bypasses in another ruleset.
+      Otherwise it writes nothing to that repository and names the ruleset
+      and the actor. The same text stands in cli plan. temper checks once
+      more, against the managed ruleset as it then is, right before it writes
+      that ruleset; other settings may be written by then. If the bypass actors of that other
+      ruleset cannot be read, an organization's included, nothing is written
+      either. temper may refuse more than it must. It refuses where the other
+      ruleset excludes the default branch or covers only some of the tags,
+      because nothing binds its actor on the rest yet and the new rules
+      would. It also refuses where a third ruleset already enforces the
+      missing rule or check for these actors. The message names that ruleset
+      and the rule, for a person to add to the ruleset temper would write,
+      only where every missing rule has no settings, is enforced by a ruleset
+      on the same ref pattern or on all refs, and the whole check would pass
+      afterwards; otherwise the actor has to be taken out. It compares ref patterns only up to the first
+      wildcard, and takes one without refs/ to match everything. Four things are
+      not covered. Checks that no such actor bypasses, approvals or strict in
+      a rule that already binds the actor are written. A change to another
+      ruleset or to classic protection while the sync runs is not seen, but
+      an actor added to a ruleset is kept there. A release that needs no
+      bypass today, because the rules there do not hinder it, is not
+      recognised. An app that may push where classic protection asks for a
+      pull request counts as bound already. Other bypass actors, such as a
+      role on a branch ruleset, are removed as before.
+    fields:
+      priority: must
+      category: functional
+      effect: behaviour
+    links:
+      - type: derives-from
+        target: SC-002
+      - type: derives-from
+        target: SC-007
+
+  - id: REQ-091
+    type: requirement
+    title: A plan SHALL name first the repositories whose default branch nothing protects
+    status: implemented
+    release: v1.1.0
+    description: >
+      The plan and the audit start with the repositories whose default branch
+      has no rule and no classic protection, then those whose protection was
+      not read, then those where nothing covers deletion, force pushes,
+      signatures or pull requests. For the first and the last group the plan
+      adds what a sync would do or why it writes no rule. Forks and repositories under report_only are named too.
+    fields:
+      priority: must
+      category: functional
+      effect: behaviour
+    links:
+      - type: derives-from
+        target: SC-009
 
   - id: DD-014
     type: design-decision

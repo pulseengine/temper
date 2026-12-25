@@ -27,6 +27,10 @@ artifacts:
         target: REQ-067
       - type: satisfies
         target: REQ-068
+      - type: satisfies
+        target: REQ-080
+      - type: satisfies
+        target: REQ-091
 
   - id: FEAT-002
     type: feature

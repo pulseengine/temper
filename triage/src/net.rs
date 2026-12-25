@@ -125,7 +125,11 @@ impl AppKey {
 
     /// An App JWT valid for 9 minutes (iat backdated 60 s for clock skew).
     pub fn jwt(&self, app_id: u64) -> Result<String, String> {
-        let t = now();
+        self.jwt_at(app_id, now())
+    }
+
+    /// `jwt` at `t` seconds since the epoch; a clock before 1970 reads as 0.
+    fn jwt_at(&self, app_id: u64, t: u64) -> Result<String, String> {
         let head = URL_SAFE_NO_PAD.encode(br#"{"alg":"RS256","typ":"JWT"}"#);
         let claims = URL_SAFE_NO_PAD.encode(
             json!({"iat": t.saturating_sub(60), "exp": t + 540, "iss": app_id.to_string()})
@@ -302,6 +306,78 @@ impl Warte for RealWarte {
             Err(ureq::Error::StatusCode(422)) => Ok(false),
             Err(ureq::Error::StatusCode(c)) => Err(format!("POST /api/triage/done: HTTP {c}")),
             Err(e) => Err(format!("POST /api/triage/done: {}", err_kind(&e))),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod common;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use common::{rsa_pem, serve};
+
+    #[test]
+    fn a_long_run_gets_a_new_installation_token() {
+        let mut minted = 0;
+        let s = serve(move |r| {
+            if r.line.contains("/access_tokens") {
+                minted += 1;
+                return (201, String::new(), format!("{{\"token\": \"t{minted}\"}}"));
+            }
+            (200, String::new(), "{\"id\": 5}".into())
+        });
+        let key = AppKey::from_pem(&rsa_pem()).unwrap();
+        let mut gh = RealGitHub::new(&s.url, "pulseengine", 1, key);
+        let route = Route::Repo(crate::route::RepoName::parse("demo").unwrap());
+        let mut used = |age: u64| {
+            if let Some((_, at)) = gh.token.as_mut() {
+                *at = now() - age;
+            }
+            gh.call(&route, None).unwrap();
+            s.seen.lock().unwrap().last().unwrap().authorization.clone()
+        };
+        assert_eq!(used(0), "token t1");
+        // Control: a token well inside its hour is used again.
+        assert_eq!(used(40 * 60), "token t1");
+        // GitHub refuses it after 60 minutes, so it is replaced before that.
+        assert_eq!(used(55 * 60), "token t2");
+        assert_eq!(used(0), "token t2");
+    }
+
+    #[test]
+    fn a_jwt_near_the_epoch_does_not_underflow() {
+        let key = AppKey::from_pem(&rsa_pem()).unwrap();
+        for (t, iat) in [(0, 0), (59, 0), (60, 0), (1000, 940)] {
+            let jwt = key.jwt_at(1, t).unwrap();
+            let claims = jwt.split('.').nth(1).unwrap();
+            let claims: Value =
+                serde_json::from_slice(&URL_SAFE_NO_PAD.decode(claims).unwrap()).unwrap();
+            assert_eq!(
+                (claims["iat"].as_u64(), claims["exp"].as_u64()),
+                (Some(iat), Some(t + 540))
+            );
+        }
+    }
+
+    #[test]
+    fn a_bad_app_key_is_named_and_not_repeated() {
+        let begin = "-----BEGIN PRIVATE KEY-----";
+        let end = "-----END PRIVATE KEY-----";
+        for (pem, why) in [
+            ("not a key, s3cret".to_string(), "app key: not a PEM file"),
+            (
+                format!("{begin}\ns3cret!\n{end}\n"),
+                "app key: not a PEM file",
+            ),
+            (format!("{begin}\ns3cretAA\n{end}\n"), "app key: "),
+            (String::new(), "app key: "),
+        ] {
+            let e = AppKey::from_pem(&pem).err().expect("refused");
+            assert!(e.starts_with(why), "{e}");
+            assert!(!e.contains("s3cret"), "{e}");
         }
     }
 }

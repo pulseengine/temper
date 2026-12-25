@@ -34,12 +34,16 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { getLogger } from './logger.js';
 import {
+  actorAllowed,
+  assertBypassRead,
   ensureRepositoryRuleset,
   readRuleset,
   updateRuleset,
   requiredContexts,
   rulesRead,
   isRepositoryOwned,
+  releaseActors,
+  releasesStop,
   rulesetUpdate,
   weakenedBy,
   translateBranchProtectionToRuleset,
@@ -447,6 +451,8 @@ export function deriveState(snap) {
     bindingContexts,
     allContexts: uniq([...legacyContexts, ...rulesetContexts]),
     contextApps,
+    // By ruleset id, from the branch rules: known also where a ruleset is not readable.
+    effectiveChecks: rules.filter((r) => r.type === 'required_status_checks').map((r) => ({ id: r.ruleset_id, contexts: requiredContexts({ rules: [r] }) })),
     checksByRuleset,
     bindingApps,
     rulesetStrict,
@@ -785,6 +791,35 @@ export function repoReviewCount(std, repo) {
   return Number.isInteger(n) && n >= 0 ? n : null;
 }
 
+/**
+ * What protects the default branch (REQ-091): `unread` is why that is not
+ * known, `none` that no rule applies, `missing` the basic rules nothing has.
+ * A private repository on a plan without rules has none.
+ */
+export function defaultBranchProtection(snap, state) {
+  const prot = snap.protection;
+  const rules = snap.branchRules;
+  if (!state.planBlocked) {
+    const bare = prot?.status === 404 && /branch not (protected|found)/i.test(prot.body?.message || '');
+    const read = prot?.status === 200 && prot.body?.enforce_admins;
+    const failed = [!(snap.repo?.status === 200 && snap.repo.body?.default_branch) && snap.repo, !bare && !read && prot, !(rules?.status === 200 && Array.isArray(rules.body)) && rules].filter((x) => x !== false);
+    if (failed.length) return { unread: failed.map((x) => (x?.status ? `HTTP ${x.status}` : 'no answer')).join(', ') };
+    const out = rules.body.length ? null : (snap.rulesets?.items || []).find((rs) => rs.rules?.length && coversDefault(rs, state.branch));
+    if (out) return { unread: `the branch rules leave out ruleset ${out.id}` };
+  }
+  const classic = prot?.status === 200 ? prot.body : null;
+  const has = {
+    deletion: classic?.allow_deletions?.enabled === false,
+    non_fast_forward: classic?.allow_force_pushes?.enabled === false,
+    required_signatures: state.signatures,
+    pull_request: state.pullRequest
+  };
+  return {
+    none: !classic && state.ruleTypes.length === 0,
+    missing: Object.keys(has).filter((x) => !has[x] && !state.ruleTypes.includes(x))
+  };
+}
+
 export function buildManagedRuleset(protectionConfig, state, std) {
   const contexts = intendedChecks(state, std);
   const strict = state.mergeQueue ? std.queue_strict
@@ -826,12 +861,112 @@ function intendedChanges(state, std) {
   };
 }
 
+/** Rulesets temper does not manage whose bypass actors a sync removes. */
+function foreignBypass(state, std) {
+  if (!std.no_bypass || !std.fix_foreign_bypass) return [];
+  return state.rulesetBypass.filter((b) => b.name !== std.managed_ruleset_name && isRepositoryOwned(b));
+}
+
+/** The ruleset without its bypass actors; throws when they are unread or a release may need one. */
+function bypassRemoval(where, rs) {
+  assertBypassRead(where, rs);
+  const { name, target, enforcement, conditions, rules } = rs;
+  return rulesetUpdate(where, rs, { name, target, enforcement, conditions, rules, bypass_actors: [] });
+}
+
 /** Does an active ruleset cover the default branch? */
 function coversDefault(rs, branch) {
   const inc = rs.conditions?.ref_name?.include || [];
   const exc = rs.conditions?.ref_name?.exclude || [];
   return (rs.target || 'branch') === 'branch' && rs.enforcement === 'active' && exc.length === 0
     && ['~DEFAULT_BRANCH', '~ALL', `refs/heads/${branch}`].some((x) => inc.includes(x));
+}
+
+/**
+ * Can two ref patterns match the same ref? Compares up to the first wildcard,
+ * so it errs towards yes; a pattern without refs/ can match anything.
+ */
+function refsMeet(a, b, branch) {
+  const [x, y] = [a, b].map((p) => {
+    const ref = p === '~DEFAULT_BRANCH' ? `refs/heads/${branch}` : p;
+    const start = ref.startsWith('refs/') ? ref.replace(/[*?[{\\].*/s, '') : '';
+    return { start, exact: start === ref };
+  });
+  if (x.exact && y.exact) return x.start === y.start;
+  return (!x.exact && y.start.startsWith(x.start)) || (!y.exact && x.start.startsWith(y.start));
+}
+
+/**
+ * Does the update bind anything the live ruleset does not: a new kind of rule
+ * or ref, or refs it excluded? For more checks see assertBindsNobody.
+ */
+function bindsMore(live, update, branch) {
+  if (!live || live.enforcement !== 'active') return true;
+  const refs = (rs) => (rs.conditions?.ref_name?.include || []).map((x) => (x === `refs/heads/${branch}` ? '~DEFAULT_BRANCH' : x));
+  return (live.conditions?.ref_name?.exclude || []).some((x) => refs(update).some((y) => refsMeet(x, y, branch)))
+    || update.rules.some((r) => !live.rules.some((x) => x.type === r.type))
+    || refs(update).some((x) => !refs(live).includes(x));
+}
+
+/**
+ * What a person can do where only kinds of rule without settings are missing
+ * in `live` and other rulesets already bind every release actor by them on the
+ * same refs: the `text`, and the rulesets as they would be then. Null where
+ * adding them would stop the release.
+ */
+function ruleByHand(live, update, items, branch) {
+  const missing = live ? update.rules.filter((r) => !live.rules.some((x) => x.type === r.type)) : [];
+  if (!missing.length || missing.some((r) => r.parameters) || bindsMore({ ...live, rules: update.rules }, update, branch)) return null;
+  // ~ALL covers whatever the update names, less what the ruleset excludes.
+  const scope = (rs) => ({ ref_name: { ...rs.conditions?.ref_name, include: (rs.conditions?.ref_name?.include || []).flatMap((x) => (x === '~ALL' ? update.conditions.ref_name.include : [x])) } });
+  const binds = (rs, type) => rs.id !== live.id && !bindsMore({ ...rs, rules: update.rules, conditions: scope(rs) }, update, branch)
+    && (rs.target || 'branch') === update.target && rulesRead(rs) && rs.rules.some((r) => r.type === type)
+    && Array.isArray(rs.bypass_actors) && releaseActors(rs).every((a) => actorAllowed(update, a));
+  const found = missing.map((r) => ({ type: r.type, by: items.find((rs) => binds(rs, r.type)) }));
+  if (found.some((f) => !f.by)) return null;
+  const names = found.map((f) => `ruleset ${f.by.id} already enforces ${f.type}`).join(', ');
+  return {
+    text: `; or, because ${names} there, add that by hand to ruleset ${live.id}`,
+    items: items.map((rs) => (rs.id === live.id ? { ...rs, rules: [...rs.rules, ...missing] } : rs))
+  };
+}
+
+/**
+ * Throws when `desired`, about to be written over `live`, would bind an actor
+ * who bypasses rules on one of its refs today (REQ-080). A ruleset counts for
+ * all it includes, also where it excludes the default branch: nothing binds
+ * its actors there yet. Where only checks are added, a ruleset counts that
+ * requires one of them: its actors bypass that check today.
+ */
+function assertBindsNobody(where, live, desired, items, state, protection) {
+  const more = bindsMore(live, desired, state.branch);
+  const had = requiredContexts(live);
+  const added = requiredContexts(desired).filter((c) => !had.includes(c));
+  if (!more && !added.length) return;
+  const refs = (rs) => rs.conditions?.ref_name?.include || [];
+  const stop = (source, actors) => {
+    const byHand = ruleByHand(live, desired, items, state.branch);
+    return Object.assign(new Error(releasesStop(where, source, actors)),
+      byHand && { advised: releasesStop(where, source, actors, byHand.text), items: byHand.items });
+  };
+  for (const rs of items) {
+    if (rs.enforcement !== 'active' || (rs.target || 'branch') !== desired.target) continue;
+    // A ruleset temper may not read has no refs to compare.
+    if (rs._fetch_status === undefined && !refs(rs).some((x) => refs(desired).some((y) => refsMeet(x, y, state.branch)))) continue;
+    const checks = [...requiredContexts(rs), ...state.effectiveChecks.filter((x) => x.id === rs.id).flatMap((x) => x.contexts)];
+    if (!more && !checks.some((c) => added.includes(c))) continue;
+    assertBypassRead(where, rs);
+    const bound = releaseActors(rs).filter((a) => !actorAllowed(desired, a));
+    if (bound.length) throw stop(`ruleset ${rs.id}`, bound);
+  }
+  if (!more) return;
+  const classic = protection?.status === 200 ? protection.body : {};
+  // An app that may push is bound already where classic protection asks for a pull request.
+  const reviews = classic.required_pull_request_reviews;
+  const apps = (reviews ? reviews.bypass_pull_request_allowances : classic.restrictions)?.apps || [];
+  if (desired.target === 'branch' && apps.length) {
+    throw stop('classic protection', apps.map((a) => ({ actor_type: 'Integration', actor_id: a.id })));
+  }
 }
 
 /**
@@ -898,10 +1033,22 @@ export function snapshotProblem(snap, std, protectionConfig = null) {
   // Would an update take something away? Better found before the first write.
   const tagRuleset = std.tag_protection.enabled && !tags.meets ? own(std.tag_protection.name) : null;
   try {
-    if (managed && protectionConfig) rulesetUpdate(where, managed, buildManagedRuleset(protectionConfig, state, std), intendedChanges(state, std));
-    if (tagRuleset) rulesetUpdate(where, tagRuleset, buildTagRuleset(std, tags.include));
+    if (protectionConfig) {
+      const desired = buildManagedRuleset(protectionConfig, state, std);
+      const update = managed ? rulesetUpdate(where, managed, desired, intendedChanges(state, std)) : desired;
+      assertBindsNobody(where, managed, update, items, state, prot);
+    }
+    if (std.tag_protection.enabled && !tags.meets) {
+      const desired = buildTagRuleset(std, tags.include);
+      // An update adds no bypass actor, so what counts is the update, not `desired`.
+      const update = tagRuleset ? rulesetUpdate(where, tagRuleset, desired) : desired;
+      assertBindsNobody(where, tagRuleset, update, items, state, prot);
+    }
+    for (const b of foreignBypass(state, std)) bypassRemoval(where, items.find((x) => x.id === b.id));
   } catch (err) {
-    return err.message;
+    // A person gets advice only if the whole check passes once they followed it.
+    const then = err.items && { ...snap, rulesets: { ...snap.rulesets, items: err.items } };
+    return then && snapshotProblem(then, std, protectionConfig) === null ? err.advised : err.message;
   }
   return null;
 }
@@ -940,8 +1087,10 @@ export async function enforceStandards(octokit, owner, protectionConfig, snap, s
     }
   }
 
+  // Once more on the ruleset as it is now; it may have changed since the snapshot.
+  const check = (live, update) => assertBindsNobody(`${owner}/${repo}`, live, update, snap.rulesets.items, st, snap.protection);
   const managed = buildManagedRuleset(protectionConfig, st, std);
-  const r = await ensureRepositoryRuleset(octokit, owner, repo, managed, intendedChanges(st, std));
+  const r = await ensureRepositoryRuleset(octokit, owner, repo, managed, intendedChanges(st, std), check);
   if (r.action !== 'unchanged') done.push(`ruleset "${managed.name}": ${r.action}`);
 
   // After the ruleset, so auto-merge comes on only once required checks exist.
@@ -953,22 +1102,12 @@ export async function enforceStandards(octokit, owner, protectionConfig, snap, s
     }
   }
 
-  if (std.no_bypass && std.fix_foreign_bypass) {
-    for (const b of st.rulesetBypass) {
-      if (b.name === std.managed_ruleset_name || (b.source_type && b.source_type !== 'Repository')) continue;
-      const full = await readRuleset(octokit, owner, repo, b.id);
-      const gone = weakenedBy(snap.rulesets.items.find((x) => x.id === b.id), full);
-      if (gone.length) throw new Error(`ruleset ${b.id} of ${owner}/${repo} shows less than a moment ago: ${gone.join(', ')}; not written`);
-      await updateRuleset(octokit, owner, repo, full, {
-        name: full.name,
-        target: full.target,
-        enforcement: full.enforcement,
-        conditions: full.conditions,
-        rules: full.rules,
-        bypass_actors: []
-      });
-      done.push(`ruleset "${b.name}": bypass actors removed`);
-    }
+  for (const b of foreignBypass(st, std)) {
+    const full = await readRuleset(octokit, owner, repo, b.id);
+    const gone = weakenedBy(snap.rulesets.items.find((x) => x.id === b.id), full);
+    if (gone.length) throw new Error(`ruleset ${b.id} of ${owner}/${repo} shows less than a moment ago: ${gone.join(', ')}; not written`);
+    await updateRuleset(octokit, owner, repo, full, bypassRemoval(`${owner}/${repo}`, full));
+    done.push(`ruleset "${b.name}": bypass actors removed`);
   }
 
   if (std.tag_protection.enabled) {

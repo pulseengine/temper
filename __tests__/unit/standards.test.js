@@ -498,6 +498,28 @@ describe('managed and tag rulesets', () => {
     expect(rs.rules.map((r) => r.type)).toContain('required_signatures');
   });
 
+  it('classic protection can go after a sync: its checks and their apps are in the managed ruleset', () => {
+    const before = compliantSnapshot('r');
+    // Classic protection requires two checks the ruleset lacks; one is bound to its own app.
+    before.protection.body.required_status_checks = {
+      strict: false, contexts: ['build', 'proofs', 'fuzz'],
+      checks: [{ context: 'build', app_id: 15368 }, { context: 'proofs', app_id: 4242 }, { context: 'fuzz', app_id: null }]
+    };
+    const required = deriveState(before).allContexts;
+    expect(required).toEqual(expect.arrayContaining(['build', 'hostname-scan', 'proofs', 'fuzz']));
+    const written = buildManagedRuleset(REPO_CONFIG.branch_protection.default, deriveState(before), std());
+
+    const after = compliantSnapshot('r');
+    after.protection = err(404, 'Branch not protected');
+    after.rulesets.items[0] = { ...after.rulesets.items[0], ...written };
+    after.branchRules = ok(written.rules.map((r) => ({ ...r, ruleset_id: 100, ruleset_source_type: 'Repository' })));
+    const state = deriveState(after);
+    expect([...state.allContexts].sort()).toEqual([...required].sort());
+    expect([...state.bindingContexts].sort()).toEqual([...required].sort());
+    expect(state.contextApps.get('proofs')).toBe(4242);
+    expect(drifted(evaluateRepo(after, std()))).not.toContain('required_checks');
+  });
+
   it('a repo-level review count goes into the managed ruleset, so a sync keeps it (zwinger, 2026-12-02)', () => {
     const count = (name) => buildManagedRuleset(REPO_CONFIG.branch_protection.default, deriveState(compliantSnapshot(name)), std())
       .rules.find((r) => r.type === 'pull_request').parameters.required_approving_review_count;
@@ -863,6 +885,15 @@ describe('required checks are bound to the app that reports them', () => {
       { context: 'baseline / guard', integration_id: 15368 }
     ]);
     expect(checks.every((c) => c.integration_id === 15368)).toBe(true);
+  });
+
+  it('no repo in config.yml requires a check that needs a macOS runner (owner, 2026-12-03 and 2026-12-10)', () => {
+    const named = Object.entries(REPO_CONFIG.standards.repos).flatMap(([repo, r]) => (r.required_checks || []).map((c) => `${repo}: ${c}`));
+    expect(named.length).toBeGreaterThan(30);
+    expect(named.filter((c) => /mac-?\s?os|seatbelt|darwin|apple/i.test(c))).toEqual([]);
+    // Each keeps its Linux gate.
+    expect(REPO_CONFIG.standards.repos.rules_ordeal.required_checks).toEqual(['bazel test (ubuntu-24.04)']);
+    expect(REPO_CONFIG.standards.repos.zwinger.required_checks).toContain('Linux confinement (self-hosted x64)');
   });
 
   it('zwinger from config.yml: its 10 checks bound to Actions and one approving review (2026-12-02; macOS off the gate 2026-12-10)', () => {

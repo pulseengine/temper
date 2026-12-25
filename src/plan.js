@@ -13,7 +13,7 @@ import { assertConfigUsable, getConfig } from './config.js';
 import { configureRepository } from './repository.js';
 import { selectSyncTargets } from './organization.js';
 import { createDryRunOctokit } from './dry-run.js';
-import { getStandards, fetchSnapshot, evaluateRepo, hasDrift, loadSnapshotDir } from './standards.js';
+import { getStandards, fetchSnapshot, evaluateRepo, hasDrift, loadSnapshotDir, defaultBranchProtection } from './standards.js';
 
 /**
  * @param {object} realOctokit - used for reads only
@@ -47,6 +47,7 @@ export async function planOrg(realOctokit, org, { repos = null, cacheDir = null,
       fork: repo.fork,
       scope: evaluation.scope,
       blocker: evaluation.blocker,
+      protection: defaultBranchProtection(snap, evaluation.state),
       drift: hasDrift(evaluation),
       findings: evaluation.findings,
       writes,
@@ -65,14 +66,34 @@ export function auditSnapshots(rootDir, { repos = null } = {}) {
     .filter((n) => !repos || repos.includes(n))
     .sort();
   return names.map((n) => {
-    const ev = evaluateRepo(loadSnapshotDir(path.join(rootDir, n)), std);
-    return { repo: n, scope: ev.scope, blocker: ev.blocker, drift: hasDrift(ev), findings: ev.findings };
+    const snap = loadSnapshotDir(path.join(rootDir, n));
+    const ev = evaluateRepo(snap, std);
+    return { repo: n, scope: ev.scope, blocker: ev.blocker, protection: defaultBranchProtection(snap, ev.state), drift: hasDrift(ev), findings: ev.findings };
   });
+}
+
+/** The repositories nothing protects, or not enough, or nobody knows (REQ-091). */
+export function renderUnprotected(results) {
+  const list = results.filter((r) => r.protection && r.scope !== 'archived');
+  const then = (r) => {
+    if (r.scope !== 'enforced') return `a sync writes no rule: ${r.blocker}`;
+    if (!r.writes) return ''; // an audit plans nothing
+    return r.error ? `a sync stops: ${r.error}` : 'a sync writes the standard rule';
+  };
+  const part = (what, rows, say) => (rows.length
+    ? [`!! ${rows.length} ${rows.length === 1 ? 'repository' : 'repositories'} ${what}:`, ...rows.map((r) => `!!   ${[r.repo, say(r)].filter(Boolean).join(' — ')}`)]
+    : []);
+  return [
+    ...part('WITHOUT ANY PROTECTION of the default branch', list.filter((r) => r.protection.none), then),
+    ...part('whose protection COULD NOT BE READ', list.filter((r) => r.protection.unread), (r) => r.protection.unread),
+    ...part('WITHOUT A BASIC RULE on the default branch', list.filter((r) => !r.protection.none && r.protection.missing?.length),
+      (r) => [`nothing prevents or requires: ${r.protection.missing.join(', ')}`, then(r)].filter(Boolean).join('; '))
+  ];
 }
 
 /** Render plan/audit results as plain text. */
 export function renderPlan(results, { showOk = false } = {}) {
-  const lines = [];
+  const lines = renderUnprotected(results);
   for (const r of results) {
     const head = `${r.repo}${r.visibility === 'private' ? ' (private)' : ''}${r.fork ? ' (fork)' : ''}`;
     lines.push(`\n## ${head} — ${r.scope}${r.drift ? ', DRIFT' : ''}${r.error ? `, ERROR: ${r.error}` : ''}`);

@@ -19,6 +19,18 @@ js_library(
 )
 
 js_library(
+    name = "repo_texts",
+    # Unit tests check the workflows, the toolchain pin and the documents.
+    srcs = [
+        "DEVELOPMENT.md",
+        "README.md",
+        "docs/agent-fleet/quickstart.md",
+        "varve.toml",
+    ] + glob([".github/workflows/*.yml"]),
+    visibility = ["//__tests__:__pkg__"],
+)
+
+js_library(
     name = "jest_config",
     srcs = [
         "jest.config.cjs",

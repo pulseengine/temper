@@ -521,7 +521,7 @@ artifacts:
     status: draft
     fields:
       method: automated-test
-      test-name: "planted_instruction_gets_only_an_allowed_reply_on_its_own_issue; second_poll_of_an_answered_issue_posts_nothing; a_failed_post_leaves_the_item_unmarked; out_of_scope_issues_are_skipped_without_writes"
+      test-name: "planted_instruction_gets_only_an_allowed_reply_on_its_own_issue; second_poll_of_an_answered_issue_posts_nothing; a_failed_post_leaves_the_item_unmarked; a_failed_read_is_an_error_and_is_tried_again; out_of_scope_issues_are_skipped_without_writes"
       test-location: triage/tests/negative_controls.rs
     links:
       - type: verifies
@@ -637,3 +637,21 @@ artifacts:
     links:
       - type: verifies
         target: REQ-037
+
+  - id: VER-091
+    type: verification
+    title: The GitHub and warte clients do not take a redirect for a success
+    status: implemented
+    description: >
+      The real clients run against a server on 127.0.0.1. A redirect with a
+      well-formed body is an error for a comment, an offer and a done mark,
+      and it is not followed. Unit tests in triage/src/net.rs check that a
+      long run gets a new installation token, that a clock near 1970 does not
+      underflow, and that a bad app key is named without its content.
+    fields:
+      method: automated-test
+      test-name: "github_redirects_are_errors; warte_redirects_are_errors; a_long_run_gets_a_new_installation_token; a_jwt_near_the_epoch_does_not_underflow; a_bad_app_key_is_named_and_not_repeated"
+      test-location: triage/tests/http_status.rs, triage/src/net.rs
+    links:
+      - type: verifies
+        target: REQ-032

@@ -146,6 +146,46 @@ real apply code against an octokit that passes reads through (throttled to
 1 req/s, `--cache DIR` to persist them) and records every write. A plain
 token is enough: `GITHUB_TOKEN=$(gh auth token) node scripts/cli.js plan --repo kiln`.
 `node scripts/cli.js audit --snapshots DIR` evaluates a saved sweep offline.
+Where a sync would refuse a repository, the plan prints `ERROR` (with
+`--only`, `not planned`) and the reason, and exits 1. Reading bypass actors needs a token with admin access.
+Lines that start with `!!` come first: repositories whose default branch has no
+protection, could not be read, or lacks a basic rule (deletion, force push,
+signatures, pull request), forks and `report_only` repositories included.
+If GitHub's answers contradict each other, a protected branch can be listed
+there too; look at the repository's rules before you act on such a line.
+
+### Retiring or renaming a required check
+
+temper never removes a required check. A person retires one in two steps:
+
+1. If `config.yml` lists it under `standards.repos.<repo>.required_checks`,
+   take that entry out and deploy the change. Until step 2 is done, a sync
+   keeps the check or refuses the repository.
+2. On GitHub, take it out of every rule that requires it: *Settings → Rules →
+   Rulesets → temper-default-branch-protection → Require status checks to
+   pass*, any other ruleset, and *Settings → Branches*. A repository without
+   its own list in `config.yml` gets back what any of them still requires.
+
+The next sync keeps what it finds, so the check stays retired. In the other
+order, a sync between the steps adds a listed check again. The check of a
+required workflow (`standards.required_workflows`, such as `hostname-scan`)
+returns with the next sync while the repository has that workflow, so after
+step 2 remove the workflow file too, before that sync. To rename a check, add the new name first, wait until it reports,
+then retire the old one.
+
+### Bypass actors a release needs
+
+With standards enabled, a sync does not remove an app or deploy key from a
+ruleset's bypass list, nor anyone but the standard's own actors from a tag
+ruleset's. It also brings no new kind of rule, and no rule on further branches
+or tags, into force that would bind them, and no check that they bypass in
+another ruleset.
+It refuses the repository and says `this would stop releases`, or that the
+bypass actors could not be read. Once no release
+needs the actor, take it out on GitHub. Where another ruleset already enforces
+the missing rule for the actor and nothing else is in the way, the message
+names both, and a person can add that rule to temper's ruleset by hand. temper cannot see a release that works
+without a bypass, for example a push to a branch that has no rules yet.
 
 ## Development
 

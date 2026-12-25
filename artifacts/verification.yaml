@@ -880,3 +880,62 @@ artifacts:
     links:
       - type: verifies
         target: REQ-068
+
+  - id: VER-080
+    type: verification
+    title: A sync and its plan refuse to take a bypass a release may depend on
+    status: implemented
+    description: >
+      __tests__/integration/complete-read.test.js, the cases named REQ-080.
+      Rulesets that would lose an app, a deploy key or a tag role, and rules
+      that would newly bind an app, leave no write, and the error says "this
+      would stop releases"; for the first group the rendered plan is checked
+      too. Unread bypass actors stop the sync. A scoped sync plans again
+      before it writes a ruleset. Controls: a role on a branch ruleset is
+      removed; a tag ruleset is written where the other actor is allowed,
+      covers other tags or is switched off; the managed ruleset is written
+      where it binds nobody new, also where it left out another branch; a
+      second tag pattern is written where no actor bypasses rules on the
+      protected tags.
+    fields:
+      method: automated-test
+      test-name: "REQ-080"
+      test-location: __tests__/integration/complete-read.test.js
+    links:
+      - type: verifies
+        target: REQ-080
+
+  - id: VER-092
+    type: verification
+    title: The documents describe commands and updates as they are
+    status: implemented
+    description: >
+      The README, DEVELOPMENT.md and config.yml.example name both conditions
+      for a command; neither they nor the quickstart describe a self-update.
+    fields:
+      method: automated-test
+      test-name: "who may give a command; updates"
+      test-location: __tests__/unit/docs-current.test.js
+    links:
+      - type: verifies
+        target: REQ-001
+      - type: verifies
+        target: REQ-022
+
+  - id: VER-093
+    type: verification
+    title: A plan starts with the repositories nothing protects
+    status: implemented
+    description: >
+      On fake answers: a repository without a rule, one under report_only, a
+      fork, a private one on a plan without rules, a ruleset switched off, a
+      ruleset with only a required check, answers that failed or were empty,
+      and an audit of a saved sweep. Controls: classic protection and
+      repositories with the basic rules.
+    fields:
+      method: automated-test
+      test-name: "REQ-091"
+      test-location: __tests__/integration/plan-unprotected.test.js
+    links:
+      - type: verifies
+        target: REQ-091

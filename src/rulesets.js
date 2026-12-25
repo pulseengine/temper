@@ -144,7 +144,7 @@ export function requiredContexts(rs) {
 }
 
 /**
- * What a ruleset holds that `desired` lacks: refs, rule types, required
+ * What a ruleset holds that `desired` lacks: its target, refs, rule types, required
  * checks and their app, strict, review settings. temper never writes any of
  * it away (REQ-068); a person takes it out on GitHub.
  *
@@ -155,6 +155,8 @@ export function requiredContexts(rs) {
  */
 export function weakenedBy(current, desired, { rebind = [], strictOff = false, defaultBranch = null } = {}) {
   const lost = [];
+  const target = (rs) => rs.target || 'branch';
+  if (target(current) !== target(desired)) lost.push(`target ${target(current)}`);
   const refs = (rs) => rs.conditions?.ref_name?.include || [];
   const kept = [...refs(desired), ...(refs(desired).includes('~DEFAULT_BRANCH') ? [`refs/heads/${defaultBranch}`] : [])];
   lost.push(...refs(current).filter((x) => !kept.includes(x)).map((x) => `ref ${x}`));
@@ -183,22 +185,46 @@ export function weakenedBy(current, desired, { rebind = [], strictOff = false, d
 }
 
 /**
+ * Bypass actors a release may depend on: an app or a deploy key in any
+ * ruleset, and everyone in a tag ruleset.
+ */
+export function releaseActors(rs) {
+  return (rs.bypass_actors || []).filter((a) => rs.target === 'tag' || ['Integration', 'DeployKey'].includes(a.actor_type));
+}
+
+/** Is a bypass actor one of those `desired` lists? A deploy key has no id. */
+export function actorAllowed(desired, a) {
+  return (desired.bypass_actors || []).some((d) => d.actor_type === a.actor_type && (d.actor_id ?? null) === (a.actor_id ?? null));
+}
+
+/** `source`: "ruleset 7", "classic protection". `byHand`: another way out, for a person. */
+export function releasesStop(where, source, actors, byHand = '') {
+  const names = actors.map((a) => [a.actor_type, a.actor_id].filter(Boolean).join(' ')).join(', ');
+  return `this would stop releases: ${source} of ${where} lets ${names} bypass the rules, and after the sync the rules would bind them (take the actor out on GitHub once no release needs it${byHand})`;
+}
+
+/** Bypass actors left out of an answer are unknown, not absent. */
+export function assertBypassRead(where, rs) {
+  if (!Array.isArray(rs.bypass_actors)) throw new Error(`the bypass actors of ruleset ${rs.id} of ${where} could not be read`);
+}
+
+/**
  * The ruleset a sync writes over `current`. A PUT replaces a ruleset whole, so
  * what temper does not set stays as it is: further settings of a rule, further
  * rules of a tag ruleset. Bypass actors are only ever removed. Throws where
  * the result would still take something away.
  */
 export function rulesetUpdate(where, current, desired, intended = {}) {
-  if (desired.bypass_actors?.length && !Array.isArray(current.bypass_actors)) {
-    throw new Error(`the bypass actors of ruleset ${current.id} of ${where} could not be read`);
-  }
   const rules = (desired.rules || []).map((r) => {
     const live = current.rules.find((x) => x.type === r.type)?.parameters;
     return live && r.parameters ? { ...r, parameters: { ...live, ...r.parameters } } : r;
   });
   if (desired.target === 'tag') rules.push(...current.rules.filter((x) => !rules.some((r) => r.type === x.type)));
-  const allowed = (a) => (desired.bypass_actors || []).some((d) => d.actor_type === a.actor_type && d.actor_id === a.actor_id);
+  const allowed = (a) => actorAllowed(desired, a);
   const update = { ...desired, rules, bypass_actors: (current.bypass_actors || []).filter(allowed) };
+  if (desired.bypass_actors?.length || !rulesetsMatch(current, update)) assertBypassRead(where, current);
+  const needed = releaseActors(current).filter((a) => !allowed(a));
+  if (needed.length) throw new Error(releasesStop(where, `ruleset ${current.id}`, needed));
   const lost = weakenedBy(current, update, intended);
   if (lost.length) {
     throw new Error(`the sync would weaken ruleset ${current.id} of ${where}: ${lost.join(', ')} (temper removes none of this; take it out of the ruleset on GitHub first)`);
@@ -259,7 +285,7 @@ export async function updateRuleset(octokit, owner, repo, current, desired) {
  *
  * @returns {Promise<{action: 'created'|'updated'|'unchanged', id?: number}>}
  */
-export async function ensureRepositoryRuleset(octokit, owner, repo, desired, intended = {}) {
+export async function ensureRepositoryRuleset(octokit, owner, repo, desired, intended = {}, check = () => {}) {
   getLogger().info(`Ensuring repo ruleset "${desired.name}" on ${owner}/${repo}`);
 
   const existing = await octokit.paginate('GET /repos/{owner}/{repo}/rulesets', {
@@ -271,6 +297,7 @@ export async function ensureRepositoryRuleset(octokit, owner, repo, desired, int
   const found = existing.find((r) => r.name === desired.name && isRepositoryOwned(r));
 
   if (!found) {
+    check(null, desired);
     const created = await octokit.request('POST /repos/{owner}/{repo}/rulesets', {
       owner,
       repo,
@@ -288,6 +315,7 @@ export async function ensureRepositoryRuleset(octokit, owner, repo, desired, int
     return { action: 'unchanged', id: found.id };
   }
 
+  check(current, update);
   await updateRuleset(octokit, owner, repo, current, update);
   getLogger().info(`✅ Updated ruleset "${desired.name}" on ${owner}/${repo}`);
   return { action: 'updated', id: found.id };

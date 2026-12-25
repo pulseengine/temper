@@ -881,7 +881,7 @@
     "@@rules_nodejs+//nodejs:extensions.bzl%node": {
       "general": {
         "bzlTransitiveDigest": "rphcryfYrOY/P3emfTskC/GY5YuHcwMl2B2ncjaM8lY=",
-        "usagesDigest": "6R8I5l0iO1n113qlD3iApj2DVF7bvE2qXG0msraX9sc=",
+        "usagesDigest": "1GfsEQYS3e2vX+kgkNwsOYDaYeqaIvWdwB4Ps9MMYI0=",
         "recordedFileInputs": {},
         "recordedDirentsInputs": {},
         "envVariables": {},
