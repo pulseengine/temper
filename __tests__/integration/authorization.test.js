@@ -82,6 +82,7 @@ const UNUSABLE = [
   ['a mapping', { avrabe: true }], ['a list with a non-string', ['avrabe', 7]], ['a list with a blank', ['avrabe', ' ']]
 ];
 
+// rivet: verifies VER-060
 describe.each(PATHS)('REQ-022: %s', (_name, event, make) => {
   it.each(UNUSABLE)('is refused when allowed_command_users is %s', async (_case, users) => {
     const h = handlersFor({ ...SURFACES, allowed_command_users: users });
@@ -118,6 +119,7 @@ describe('REQ-022: the allowed case still works', () => {
   });
 });
 
+// rivet: verifies VER-060
 describe('REQ-022: bots are identified by account type', () => {
   const pr = (sender, title = 'chore: sync') => base({
     pull_request: { number: 9, node_id: 'PR', title, body: '', changed_files: 1, base: { ref: 'main' }, user: sender },

@@ -52,6 +52,7 @@ function mockRes() {
   return res;
 }
 
+// rivet: verifies VER-008
 describe('dashboard auth gate (Bug #3)', () => {
   let handler;
   const ORIG_TOKEN = process.env.DASHBOARD_TOKEN;

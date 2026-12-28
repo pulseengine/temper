@@ -29,6 +29,7 @@ jobs:
       - run: echo not applicable
 `);
 
+// rivet: verifies VER-014
 describe('paths filters', () => {
   it('positive control: file-type ignores with a matching stub pass', () => {
     const p = ['**/*.md', 'safety/**/*.yaml', '!meld-cli/docs/**'];
@@ -108,6 +109,7 @@ jobs:
       - run: ${gateRun}
 `);
 
+// rivet: verifies VER-014
 describe('detector-skipped required checks', () => {
   it('a gate that accepts a skip without reading the detector is flagged', () => {
     const hits = analyzeGateSkips([DETECTOR_CI(`test "\${{ needs.test.result }}" != failure`)], ['CI Gate'], { probeContract: true });
@@ -264,6 +266,7 @@ jobs:
 
 // temper#100: a reusable-workflow check is named "<caller> / <called>"
 // (jig's "required / verdict"). Shapes follow jig's ci.yml + required.yml.
+// rivet: verifies VER-030
 describe('reusable workflows: "<caller> / <called>" contexts', () => {
   const REQUIRED = wf('required.yml', `
 name: required
@@ -347,6 +350,7 @@ jobs:
   });
 });
 
+// rivet: verifies VER-031
 describe('remote reusable workflows (temper#103)', () => {
   const SHA = 'b'.repeat(40);
   const USES = `pulseengine/jig/.github/workflows/required.yml@${SHA}`;
@@ -446,6 +450,7 @@ jobs:
   });
 });
 
+// rivet: verifies VER-033
 describe('jig split verdicts: one required verdict must host the baseline (temper#106)', () => {
   const SHA = 'e'.repeat(40);
   const REQ = `pulseengine/jig/.github/workflows/required.yml@${SHA}`;

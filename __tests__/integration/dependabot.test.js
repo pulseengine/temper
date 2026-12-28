@@ -690,6 +690,7 @@ describe('dependabot', () => {
   // ---------------------------------------------------------------------------
   // buildDependabotYaml
   // ---------------------------------------------------------------------------
+  // rivet: verifies VER-039
   describe('buildDependabotYaml', () => {
     it('builds config from ecosystems', () => {
       const ecosystems = [

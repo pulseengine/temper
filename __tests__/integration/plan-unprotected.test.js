@@ -60,6 +60,7 @@ async function top(world, { held = [] } = {}) {
   return { text, results: plan.results, loud: text.split('\n').filter((l) => l.startsWith('!!')), first: text.split('\n').find((l) => l.trim()) };
 }
 
+// rivet: verifies VER-093
 describe('REQ-091: the plan starts with repositories nothing protects', () => {
   let saved;
   beforeEach(() => { saved = getConfig(); });

@@ -107,6 +107,7 @@ function unsigned(snap) {
 }
 const byId = (e) => Object.fromEntries(e.checks.map((c) => [c.id, c]));
 
+// rivet: verifies VER-013
 describe('validateReport mirrors warte\'s parser', () => {
   it('accepts warte\'s own sample report', () => {
     expect(validateReport(warteSample())).toBeNull();
@@ -148,6 +149,7 @@ describe('validateReport mirrors warte\'s parser', () => {
   });
 });
 
+// rivet: verifies VER-041
 describe('repoEntry maps standards findings to report checks', () => {
   it('positive control: a compliant repo reports only ok checks', () => {
     const e = entry(compliantSnapshot());
@@ -268,6 +270,7 @@ describe('repoEntry maps standards findings to report checks', () => {
   });
 });
 
+// rivet: verifies VER-013
 describe('writeReport', () => {
   let dir;
   beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'report-')); });
@@ -365,6 +368,7 @@ describe('task-store getReportStats', () => {
   });
 });
 
+// rivet: verifies VER-013
 describe('report sweep', () => {
   let dir;
   beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sweep-')); });

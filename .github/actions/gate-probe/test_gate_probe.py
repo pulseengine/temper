@@ -66,6 +66,7 @@ def contract(**extra):
     return {"version": 1, "detectors": [d]}
 
 
+# rivet: verifies VER-015
 class GateProbeTest(unittest.TestCase):
     def test_denylist_detector_fails_closed(self):
         with Repo(DENYLIST, contract()) as root:

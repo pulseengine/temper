@@ -8,6 +8,7 @@ import path from 'node:path';
 
 const flat = (f) => fs.readFileSync(path.resolve(__dirname, '..', '..', f), 'utf8').replace(/^\s*#\s?/gm, '').replace(/\s+/g, ' ');
 
+// rivet: verifies VER-092
 describe('who may give a command', () => {
   it.each(['README.md', 'DEVELOPMENT.md'])('%s names both conditions and what happens without a list', (f) => {
     expect(flat(f)).toMatch(/must be listed in `allowed_command_users` and be an organization member; without a usable list nobody can/);
@@ -20,6 +21,7 @@ describe('who may give a command', () => {
   });
 });
 
+// rivet: verifies VER-092
 describe('updates', () => {
   it.each(['README.md', 'DEVELOPMENT.md', 'docs/agent-fleet/quickstart.md', 'config.yml.example'])('%s describes no self-update', (f) => {
     expect(flat(f)).not.toMatch(/self[-_ ]update/i);

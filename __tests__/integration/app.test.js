@@ -271,6 +271,8 @@ describe('app', () => {
   // =========================================================================
   // pull_request.opened — Dependabot auto-merge is gated on semver (temper#71)
   // =========================================================================
+  // rivet: verifies VER-040
+  // rivet: verifies VER-042
   describe('pull_request.opened Dependabot auto-merge', () => {
     const REQUIRED_RULES = [{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'ci' }] } }];
     function prOpenedContext({ sender, title, body = '', files = [{ filename: 'Cargo.lock' }], filesError = null, changedFiles,
@@ -639,6 +641,7 @@ describe('app', () => {
   // =========================================================================
   // issues.opened — controller repo / issue-driven provisioning
   // =========================================================================
+  // rivet: verifies VER-009
   describe('issues.opened (controller-repo provisioning)', () => {
     function createIssueOpenedContext(overrides = {}) {
       const octokit = createMockOctokit();
@@ -1575,6 +1578,7 @@ it('health endpoint includes queue stats', () => {
     // -----------------------------------------------------------------------
     // requireOrgMember helper
     // -----------------------------------------------------------------------
+    // rivet: verifies VER-009
     describe('requireOrgMember (via /configure-repo)', () => {
       it('rejects non-org members with a comment', async () => {
         checkOrganizationMembership.mockResolvedValue(false);

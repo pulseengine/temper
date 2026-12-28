@@ -109,6 +109,7 @@ async function http(handler, method, url) {
   return { status: res.writeHead.mock.calls[0]?.[0], body: res.end.mock.calls[0]?.[0] };
 }
 
+// rivet: verifies VER-063
 describe('REQ-067: an unusable configuration changes nothing', () => {
   it.each(UNUSABLE)('%s: a new repository gets no request at all, and an error is logged', async (_n, main, local) => {
     load(main, local);
@@ -178,6 +179,7 @@ describe('REQ-067: an unusable configuration changes nothing', () => {
   });
 });
 
+// rivet: verifies VER-063
 describe('REQ-067: temper tries again', () => {
   it('the next webhook after the file is repaired is handled', async () => {
     load('');

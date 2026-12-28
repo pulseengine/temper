@@ -81,6 +81,7 @@ describe('hasRivetYaml', () => {
   });
 });
 
+// rivet: verifies VER-011
 describe('extractTarballBuffer', () => {
   let dest;
   beforeEach(() => { dest = freshTmpDir(); });
@@ -225,6 +226,7 @@ describe('extractTarballBuffer', () => {
   });
 });
 
+// rivet: verifies VER-011
 describe('assertNoEscapingSymlinks', () => {
   let dest;
   beforeEach(() => { dest = freshTmpDir(); });
